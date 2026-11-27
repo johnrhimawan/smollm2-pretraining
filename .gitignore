@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.omc/
+wandb/
+*.log
+# PBS job output
+*.o[0-9]*
+*.e[0-9]*

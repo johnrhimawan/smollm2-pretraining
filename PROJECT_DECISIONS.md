@@ -1,0 +1,303 @@
+# LLM pre-training project decisions
+
+Last updated: 2026-11-27 (Asia/Singapore).
+
+This document records the decisions and working design discussed so far.
+Sections 1–7 are the planning record of 2026-11-19. Section 8 records the
+choices made on 2026-11-27 and the phase plan; where it is more specific than
+an earlier section, section 8 applies. The W&B project and Hugging Face
+repositories have not yet been created.
+
+Status labels:
+
+- **Confirmed:** a goal, constraint, or requirement established by the user.
+- **Working default:** the recommended starting setup; still open to revision.
+- **Open:** a choice or value that has not been finalized.
+- **Observed:** environment information checked during planning, rather than a
+  guarantee of future resource availability.
+
+## 1. Goals and compute constraints
+
+| Item | Status | Decision or finding |
+| --- | --- | --- |
+| Main objective | Confirmed | Build and understand a reliable pre-training pipeline. |
+| Initial model | Confirmed | Start with approximately 300M parameters. |
+| Eventual model | Confirmed | Progress to approximately 1B parameters. |
+| GPU allocation | Confirmed | Up to two GPUs at once. |
+| Job duration | Confirmed | Up to 72 hours per allocation; repeated allocations are possible. |
+| Scheduler | Observed | The cluster uses PBS, with `qsub`, `qstat`, and `pbsnodes` available. |
+| Relevant queue | Observed | The enabled `small` queue supports one or two GPUs on one node, with a 72-hour maximum walltime. |
+| GPU types | Observed | H100 and H200 nodes exist in the relevant cluster pool. Actual allocation and availability are not guaranteed. |
+| Total compute budget | Open | No fixed total GPU-hour budget or number of allocations has been selected. |
+
+Treat successive PBS jobs as segments of the same experiment. A scheduler
+restart must preserve training progress, rather than restart the learning-rate
+schedule or silently replay the dataset from the beginning.
+
+## 2. Model and software stack
+
+The working design is a small, explicit training loop whose main operations are
+easy to inspect: load a batch, predict the next token, compute loss, backpropagate,
+accumulate gradients, and update the optimizer.
+
+| Component | Working default |
+| --- | --- |
+| Model family | A Llama-style decoder initialized with random weights. |
+| Model implementation | Hugging Face Transformers, with a configurable architecture. |
+| Training loop | Explicit PyTorch code. |
+| Distributed execution | Hugging Face Accelerate with distributed data parallel (DDP). |
+| Initial topology | One node; validate on one GPU before enabling two-GPU training. |
+| Context length | 2,048 tokens. |
+| Precision | BF16 mixed precision. |
+| Optimizer | AdamW. |
+| Stability measures | Gradient clipping and learning-rate warmup. |
+| Learning-rate schedule | Cosine decay after warmup, based on the full experiment budget. |
+| Environment | A dedicated `uv` environment with pinned dependencies. |
+
+With DDP, each GPU holds a model replica and processes different data. Begin
+with this setup and measure memory use and throughput before introducing model
+or optimizer-state sharding.
+
+Reuse a published tokenizer and keep it fixed across experiments. The exact
+tokenizer, architecture dimensions, parameter counts including embeddings,
+software versions, and optimizer hyperparameters remain open. The 300M and 1B
+configurations should use the same model family where practical.
+
+## 3. Dataset and token budgets
+
+### Working data design
+
+- Use English text as the initial baseline assumption; the language and domain
+  have not been explicitly finalized.
+- Begin with a subset of FineWeb-Edu's published 10B-token sample.
+- Preprocess once into shuffled token shards on scratch for repeated training.
+- Split training and validation data by document before packing sequences.
+- Preserve document boundaries in preprocessing, including an explicit
+  end-of-document token policy.
+- Record dataset revisions, preprocessing settings, shard manifests, and the
+  tokenizer revision.
+- Count the actual tokens produced by our tokenizer. The published dataset
+  sample's token count may use a different tokenizer.
+
+Streaming remains an option for preprocessing or reducing local storage.
+Fixed, pretokenized local shards are the working baseline because they make
+repeated experiments, data-order inspection, and recovery easier to manage.
+The final shard format, packing behavior, shuffle algorithm, validation size,
+and data-loader implementation remain open.
+
+### Training stages
+
+| Stage | Model and budget | Purpose |
+| --- | --- | --- |
+| Pipeline check | A tiny model and a small batch or dataset. | Verify loss computation, overfitting, checkpoint save/load, and recovery. |
+| Initial pilot | Approximately 300M parameters, with 100M–1B training tokens as a working range. | Validate stability, data loading, evaluation, throughput, and continuation between jobs. |
+| Longer 300M run | Choose the token budget after measuring throughput. | Establish a reliable baseline. |
+| 1B run | Scale the same pipeline after the 300M baseline works. | Reach the eventual model-size goal. |
+
+No final dataset size or training-token budget has been selected. Roughly
+20 training tokens per parameter was discussed as a training-compute planning
+heuristic: about 6B tokens for 300M parameters and 20B tokens for 1B parameters.
+These are reference budgets, not requirements or promises of model quality.
+Published small models can be trained for much longer. Tokens processed across
+multiple passes are distinct from the number of unique tokens stored on disk.
+
+## 4. Batch sizing and performance measurement
+
+Choose the microbatch size after benchmarking the allocated GPU hardware.
+Use gradient accumulation to reach the desired effective batch size.
+
+An illustrative configuration discussed was:
+
+```text
+2 GPUs × 8 sequences per GPU × 4 accumulation steps × 2,048 tokens
+= 131,072 tokens per optimizer update
+```
+
+This is an example, not a finalized batch configuration. Measure throughput
+and peak memory on one GPU, then verify two-GPU execution. Use measured
+tokens/second to estimate run duration and choose longer training budgets.
+No tokens/second or time-to-completion estimate has been established yet.
+
+## 5. Checkpoints and recovery across PBS jobs
+
+Reliable continuation is a core requirement of the working design. Save:
+
+- Model weights and optimizer state.
+- Learning-rate scheduler state.
+- Optimizer-step count and total tokens processed.
+- Random-number generator states.
+- Data order and each worker's position in the dataset.
+- Configuration, tokenizer identity, dataset manifest, and code revision.
+- W&B run ID and project identity.
+
+Accelerate supplies training-state checkpoint facilities. Dataset progress and
+project-specific metadata must also be handled explicitly.
+
+Working checkpoint policy:
+
+- Save approximately every 30 minutes initially; tune this after measuring
+  checkpoint cost and acceptable lost work.
+- Finish with a checkpoint and exit cleanly before the PBS walltime limit.
+- Keep a completed recovery checkpoint while the next checkpoint is written.
+- Keep local retention bounded, generally one or two completed recovery
+  checkpoints plus any temporary write or upload staging space.
+- Upload public milestones to Hugging Face, including resumable training state
+  when recovery from that milestone is intended.
+- Confirm upload completion before removing older local copies.
+
+Verify recovery explicitly by comparing uninterrupted and interrupted runs:
+check the next data batches, step and token counters, learning rate, and losses
+within the numerical tolerance appropriate to the execution setup.
+
+Exact checkpoint format, atomic-write handling, upload cadence, and PBS job
+continuation mechanics remain open. Model-only exports and resumable training
+checkpoints must have clearly identified contents.
+
+## 6. W&B and local logging
+
+**Confirmed requirement:** proper logging throughout the pipeline, including a
+W&B project for monitoring training loss and related metrics.
+
+Working organization:
+
+- Project name: `llm-pretraining` (proposed; not created).
+- One W&B run per experiment, continued across successive PBS jobs.
+- Save the run ID with the checkpoint and explicitly resume that run.
+- Aggregate training metrics across both GPUs, with token-weighted loss where
+  appropriate, and log the aggregate from the main process.
+- Plot loss against both optimizer steps and total tokens processed.
+- Initially log training metrics every 10 optimizer updates.
+- Give validation, checkpoint, and upload events their own logging intervals.
+
+| Category | Metrics or events |
+| --- | --- |
+| Learning | Training loss, validation loss, validation perplexity. |
+| Optimization | Learning rate and gradient norm. |
+| Progress | Optimizer steps and total tokens processed. |
+| Performance | Tokens/second, step time, and data-loading time. |
+| Hardware | GPU utilization and GPU memory usage. |
+| Reliability | Checkpoint duration, upload status, and restart count. |
+
+Record the model configuration, tokenizer and dataset revisions, seed,
+effective batch size, dependency versions, and Git commit with every run.
+Retain local JSONL metrics and console logs on scratch so diagnostics remain
+available during W&B connectivity problems. The precise retry and recovery
+behavior for logging outages still needs implementation.
+
+Use Hugging Face for large model artifacts and record checkpoint revision links
+in W&B. W&B run resumption and training-state restoration are both necessary:
+restoring a logging history alone does not restore training.
+
+The W&B account/team, run naming and grouping conventions, validation cadence,
+and dashboard layout remain open.
+
+## 7. Storage and artifact placement
+
+**Confirmed context:** training data, caches, and checkpoints belong on scratch
+or appropriate project storage. Home storage is not the intended training
+storage location.
+
+On 2026-11-19, a direct `df` check of `/scratch/dcsv481` reported:
+
+| Total | Used | Available |
+| --- | --- | --- |
+| 1 TiB | Approximately 730 GiB | Approximately 295 GiB |
+
+That is sufficient for the proposed initial experiments with controlled cache
+and checkpoint retention. Recheck before large downloads or long runs.
+
+Earlier checks through `/scratch/dcsv481/tmp` and the project path reported
+shared filesystem capacity rather than this allocation-level view. The shared
+free-space figure is not a personal allowance. The RPC quota command was
+unavailable, and the separate project allocation has not been established.
+
+Working placement policy:
+
+- Keep source code and small configuration files in this Git repository.
+- Put environments, dataset shards, caches, logs, temporary files, and active
+  checkpoints under a dedicated project directory on scratch; its exact path
+  is not yet selected.
+- Use Hugging Face public repositories for released model checkpoints and
+  milestones. Public hosting materially reduces long-term local retention.
+- Hugging Face's checked policy describes free public storage as best-effort;
+  it is not a guaranteed unlimited allocation.
+
+Illustrative disk calculations, using decimal GB:
+
+| Assumption | 300M model / 6B tokens | 1B model / 20B tokens |
+| --- | --- | --- |
+| Token IDs stored as 32-bit integers | 24 GB | 80 GB |
+| One checkpoint: FP32 weights plus two FP32 Adam moment arrays | 3.6 GB | 12 GB |
+| Two such checkpoints | 7.2 GB | 24 GB |
+
+These are explicit assumptions, not measured sizes for the eventual software
+stack. Actual checkpoint contents and precision affect the result. Token
+storage can use 16-bit IDs if every token ID, including special tokens, fits.
+
+The previously discussed 100 GB and 250 GB allocations were conservative local
+working budgets, not minimum requirements. Streaming, bounded caches, and
+Hugging Face uploads can reduce local needs substantially. The smaller
+20–30 GB / 40–60 GB targets discussed assumed streaming or limited local data;
+they do not include the full tokenized datasets in the table above.
+
+## 8. Choices made on 2026-11-27 and phase plan
+
+### Resolved choices
+
+| Choice | Status | Decision |
+| --- | --- | --- |
+| Tokenizer | Confirmed | `HuggingFaceTB/SmolLM2-360M`, revision `f8027fd0eaeea54caa13c31d31b9fdc459c38b49`. Vocabulary 49,152 (checked), so token IDs fit `uint16`. `<|endoftext|>` (ID 0) is the only BOS/EOS token and serves as the document separator; there is no pad token. |
+| 300M configuration | Working default | Width 1024, 20 layers, 16 heads, MLP width 2816, tied embeddings: 307,274,752 parameters (checked by `tests/test_model.py`). |
+| 1B configuration | Working default | Width 1536, 32 layers, 24 heads, MLP width 4096, tied embeddings: 981,566,976 parameters (checked by the same test). |
+| Shard format | Working default | Flat `uint16` files of about 100M tokens plus a JSON manifest. Documents are shuffled once at preprocessing and separated by `<|endoftext|>`. |
+| Validation split | Working default | About 10M tokens, held out by document. |
+| Data position | Working default | Shard index plus offset; each GPU rank reads interleaved windows. |
+| Optimizer start point | Working default | AdamW, peak learning rate 6e-4 (300M) or 3e-4 (1B), betas 0.9/0.95, weight decay 0.1, clipping at 1.0, about 1% warmup, cosine decay to 10% of peak. To be checked by a short sweep in the pilot. |
+| Effective batch | Working default | About 256 sequences × 2,048 tokens (roughly 0.5M tokens) per update; the microbatch is set after benchmarking. |
+| Job continuation | Working default | Trap the walltime signal, write a checkpoint atomically (temporary directory, then rename), and resubmit the job. |
+| Dependencies | Confirmed | Pinned in `uv.lock`: Python 3.12, torch 2.15.0 (CUDA 13.2 build), transformers 5.24.1, wandb 0.31.2. |
+| Scratch layout | Confirmed | `/scratch/dcsv481/llm-pretraining/{data,ckpt,logs}`; environment at `/scratch/dcsv481/venvs/llm-pretraining`; Hugging Face cache at the existing `HF_HOME`. `env.sh` sets all of this. |
+| PBS conventions | Observed | Project code `CFP04-CF-079` and queue `auto`, copied from the user's other job scripts. The `small` queue allows two running jobs per user. |
+
+**Observed constraints (2026-11-27):** home has 4.2 GB free of 40 GB. Scratch
+has 341 GB free, and files on scratch older than 60 days are purged, so
+milestone checkpoints must be uploaded to Hugging Face to survive.
+
+### Phases
+
+| Phase | Work | Done when |
+| --- | --- | --- |
+| 0. Scaffold | `uv` project, environment on scratch, first commit, PBS smoke job. | The smoke job reports the GPU type and whether compute nodes reach Hugging Face and W&B. |
+| 1. Data | Download the FineWeb-Edu 10BT sample, tokenize into shards, write the manifest. | Actual token counts are recorded and a shard round-trips through the tokenizer. |
+| 2. Model and loop | Explicit training loop on the tiny model. | It overfits a single batch. |
+| 3. Checkpoint and resume | Full training state saved and restored. | An interrupted run matches an uninterrupted one on batches, counters, learning rate and loss. |
+| 4. Logging | Local JSONL metrics and W&B with run resumption. | One run continues across two jobs in a single W&B run. |
+| 5. Benchmark | 300M model on one GPU, then two with DDP. | Peak memory and tokens/second are measured and the microbatch is chosen. |
+| 6. Pilot | 300M model for about 500M tokens, with a deliberate kill and resubmission and a short learning-rate sweep. | Loss curves are sane and the resubmission is seamless. |
+| 7. Full 300M run | About 6B tokens. | Milestone uploaded to Hugging Face. |
+| 8. 1B run | Re-benchmark, then about 20B tokens across chained jobs. | Milestone uploaded to Hugging Face. |
+
+The 10BT sample holds only about 10B tokens, so the 1B run needs either two
+passes or data from the 100BT sample.
+
+### Still open
+
+1. W&B account/team and Hugging Face repository names (needed from phase 4).
+2. Whether compute nodes have internet access (the phase 0 smoke job answers this).
+3. Checkpoint upload cadence and retention details.
+4. Evaluation cadence and any downstream benchmark suite beyond validation
+   loss and perplexity.
+5. Total GPU-hour budget.
+
+## References consulted during planning
+
+- [Hugging Face Llama model documentation](https://huggingface.co/docs/transformers/main/en/model_doc/llama)
+- [Accelerate quicktour](https://huggingface.co/docs/accelerate/en/quicktour)
+- [Accelerate checkpointing](https://huggingface.co/docs/accelerate/en/usage_guides/checkpoint)
+- [FineWeb-Edu dataset](https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu)
+- [FineWeb-Edu 10B-token sample files](https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu/tree/main/sample/10BT)
+- [Training Compute-Optimal Large Language Models (Chinchilla)](https://arxiv.org/html/2203.15556v1)
+- [SmolLM2-360M model card, an example of a longer training budget](https://huggingface.co/HuggingFaceTB/SmolLM2-360M)
+- [Hugging Face storage policy](https://huggingface.co/docs/hub/storage-limits)
+- [Hugging Face dataset streaming](https://huggingface.co/docs/datasets/stream)
+- [W&B SDK initialization and resume behavior](https://github.com/wandb/wandb/blob/main/wandb/sdk/wandb_init.py)
