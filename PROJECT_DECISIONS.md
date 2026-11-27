@@ -280,14 +280,38 @@ milestone checkpoints must be uploaded to Hugging Face to survive.
 The 10BT sample holds only about 10B tokens, so the 1B run needs either two
 passes or data from the 100BT sample.
 
+### Phase 0 result (2026-11-27, job 737440)
+
+The smoke job ran on an H200 (140 GiB, driver 595.112.07) with 12 CPUs and
+225 GB of memory per GPU. The torch CUDA 13.2 build works with that driver, a
+bf16 forward/backward pass through the tiny model succeeded, and the compute
+node reached both `huggingface.co` and `api.wandb.ai`. W&B can therefore log
+live and checkpoints can upload from inside jobs. Only the H200 was tested;
+an H100 allocation (80 GiB) would need a smaller microbatch.
+
+### Data analysis (2026-11-27, job 737478)
+
+The full 10BT sample is downloaded (dataset revision
+`87f09149ef4734204d70ed1d046ddc9ca3f2b8f9`) and tokenized once, keeping each
+document's tokens in original order under
+`/scratch/dcsv481/llm-pretraining/data/tokens/fineweb-edu-10bt` (20 GB).
+It holds 9,672,101 documents and 10,097,145,032 tokens in our tokenizer.
+`scripts/analyze_data.py` regenerates every number, table and figure in the
+report's Data section, which records the findings. Findings that bear on
+phase 1: 23.0% of tokens lie beyond the first 2,048 tokens of their document;
+4.18% of documents are exact duplicates of an earlier one; the literal
+`<|endoftext|>` string occurs inside 2 documents.
+
+**Backlog (user, 2026-11-27):** analysis of subject areas, pending a scheme
+for assigning subjects.
+
 ### Still open
 
 1. W&B account/team and Hugging Face repository names (needed from phase 4).
-2. Whether compute nodes have internet access (the phase 0 smoke job answers this).
-3. Checkpoint upload cadence and retention details.
-4. Evaluation cadence and any downstream benchmark suite beyond validation
+2. Checkpoint upload cadence and retention details.
+3. Evaluation cadence and any downstream benchmark suite beyond validation
    loss and perplexity.
-5. Total GPU-hour budget.
+4. Total GPU-hour budget.
 
 ## References consulted during planning
 

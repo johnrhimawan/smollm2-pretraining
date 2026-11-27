@@ -1,0 +1,62 @@
+\section{Goals and compute}
+\label{sec:goals}
+
+\subsection{Goals}
+
+The aim of this project is to build, and to understand, a reliable pipeline for
+pre-training a language model from random weights. Model quality is secondary:
+every component should be simple enough to inspect, and every design decision
+should be recorded with its reason. We train a Llama-style
+decoder~\citep{touvron2023llama} at two sizes, first about 300M parameters and
+then about 1B, on English web text from \fwedu{}~\citep{penedo2024fineweb},
+using the tokenizer published with \smalltok{}~\citep{allal2025smollm2}.
+
+As a planning reference we take roughly 20 training tokens per parameter, the
+ratio at which \citet{hoffmann2022chinchilla} found compute to be spent
+optimally: about 6B tokens for the 300M model and 20B for the 1B model. These
+are budgets for planning, not targets that promise a given quality.
+
+\subsection{Compute constraints}
+
+All training runs on a shared cluster managed by the PBS scheduler. A job may
+use at most two GPUs on one node for at most 72 hours, and a user may have two
+such jobs running at once. A training run longer than 72 hours therefore spans
+several jobs, and the pipeline must treat successive jobs as segments of one
+experiment: a restart continues the learning-rate schedule and the pass through
+the data exactly where the previous job stopped. \Cref{sec:checkpointing}
+describes how.
+
+Storage shapes the design as well. The home filesystem has a 40\,GB quota, so
+the software environment, datasets and checkpoints live on a scratch
+filesystem. Scratch deletes files older than 60 days, so any checkpoint worth
+keeping is uploaded to the Hugging Face Hub.
+
+\subsection{Environment check}
+
+Before writing any training code we ran a short job to check the assumptions
+the later phases depend on. \Cref{tab:environment} lists what it found. The
+job was allocated an H200; the cluster pool also contains H100 nodes with
+80\,GB of memory, which we have not yet tested and which would need a smaller
+batch per GPU.
+
+\begin{table}[ht]
+  \centering
+  \caption{Environment observed by the phase~0 check job on one GPU.}
+  \label{tab:environment}
+  \begin{tabular}{ll}
+    \toprule
+    Item & Observation \\
+    \midrule
+    GPU & NVIDIA H200, 140\,GiB \\
+    CPU cores and memory per GPU & 12 cores, 225\,GB \\
+    Software & Python 3.12, PyTorch 2.15.0 (CUDA 13.2), \\
+             & Transformers 5.24.1 \\
+    Mixed precision & bfloat16 forward and backward pass succeeds \\
+    Network from compute node & Hugging Face Hub and W\&B reachable \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Network access from compute nodes means that metrics can be logged live and
+checkpoints uploaded from inside a job, without a separate synchronization
+step on the login node.

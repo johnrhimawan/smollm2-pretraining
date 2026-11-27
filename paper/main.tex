@@ -1,0 +1,42 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{siunitx}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks,allcolors=blue]{hyperref}
+\usepackage[capitalise]{cleveref}
+
+\graphicspath{{figures/}}
+\input{macros}
+
+\title{Pre-training Small Llama-Style Language Models\\on a Two-GPU Budget: A Technical Report}
+\author{John Russell Himawan}
+\date{Draft of \today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\pending{the full 300M run (phase 7)}
+\end{abstract}
+
+\input{sections/01_goals_compute}
+\input{sections/02_model}
+\input{sections/03_data}
+\input{sections/04_training}
+\input{sections/05_checkpointing}
+\input{sections/06_logging}
+\input{sections/07_benchmarks}
+\input{sections/08_results}
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\end{document}

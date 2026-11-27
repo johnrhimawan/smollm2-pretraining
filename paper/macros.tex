@@ -1,0 +1,13 @@
+% Marks a section that is written when its project phase finishes.
+\newcommand{\pending}[1]{\emph{To be written after #1.}}
+
+% Names used throughout.
+\newcommand{\fwedu}{FineWeb-Edu}
+\newcommand{\smalltok}{SmolLM2}
+
+\sisetup{group-separator={,},group-minimum-digits=4}
+
+% \input inside a tabular, safe directly before a rule such as \bottomrule.
+\makeatletter
+\newcommand{\tableinput}[1]{\@@input #1 }
+\makeatother

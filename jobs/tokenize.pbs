@@ -1,0 +1,20 @@
+#!/bin/bash
+#PBS -P CFP04-CF-079
+#PBS -N llmpt_tokenize
+#PBS -q auto
+#PBS -j oe
+#PBS -l select=1:ngpus=1
+#PBS -l walltime=03:00:00
+# Tokenize the FineWeb-Edu 10BT sample once, keeping per-document tokens.
+# CPU-only work; the queue's minimum allocation is one GPU, which comes with 12 cores.
+# Restartable: files already finished are skipped. Submit from the repo root:
+#   qsub -o /scratch/$USER/llm-pretraining/logs/ jobs/tokenize.pbs
+set -uo pipefail
+cd "$PBS_O_WORKDIR"
+source env.sh
+source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+hostname; nproc
+python -m llm_pretraining.data.tokenize_documents \
+    --input-dir "$LLMPT_ROOT/data/raw/fineweb-edu/sample/10BT" \
+    --output-dir "$LLMPT_ROOT/data/tokens/fineweb-edu-10bt" \
+    --dataset-revision 87f09149ef4734204d70ed1d046ddc9ca3f2b8f9
