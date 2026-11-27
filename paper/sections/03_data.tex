@@ -2,11 +2,11 @@
 \label{sec:data}
 \input{tables/data_numbers}
 
-This section describes the training corpus and what we measured in it before
-building anything on top. Every number here is computed over all documents by
-\texttt{scripts/analyze\_data.py}, not estimated from a sample. Shuffling, the
-validation split and packing into training sequences are decided in the light
-of these measurements and will be described here once implemented.
+We measured the training corpus before building anything on it. The numbers
+below cover every document and are produced by
+\texttt{scripts/analyze\_data.py}. How to shuffle the documents, split off
+validation data and pack training sequences is not yet decided, and these
+measurements inform those choices.
 
 \subsection{Corpus}
 
@@ -93,8 +93,8 @@ no near-empty pages, and the longest has \dataMaxLength{}.
   \label{fig:data-lengths}
 \end{figure}
 
-Measured against our context length of \num{2048} tokens, the two panels tell
-different stories. \dataFitPct\% of documents fit in a single context window.
+Our context length is \num{2048} tokens, and \dataFitPct\% of documents fit
+in a single context window.
 The \dataLongDocPct\% that do not are long enough to hold \dataLongTokenPct\%
 of all tokens, and \dataBeyondFirstWindowPct\% of all tokens lie beyond the
 first \num{2048} tokens of their document. Truncating each document to one
@@ -109,8 +109,8 @@ windows.
 \paragraph{Crawl dates.}
 The documents come from \dataDumps{} Common Crawl snapshots taken between
 \dataFirstYear{} and \dataLastYear{}. \Cref{fig:data-years} shows the share of
-tokens from each year. No single year dominates; the largest,
-\dataTopYear{}, contributes \dataTopYearPct\%.
+tokens from each year. The largest, \dataTopYear{}, contributes
+\dataTopYearPct\%.
 
 \begin{figure}[ht]
   \centering
@@ -121,8 +121,8 @@ tokens from each year. No single year dominates; the largest,
 
 \paragraph{Websites.}
 The documents come from \dataDomains{} distinct registered domains, and
-\dataSingletonDomainPct\% of those domains contribute a single document. The
-corpus is not dominated by a few sites: the ten largest domains hold
+\dataSingletonDomainPct\% of those domains contribute a single document.
+The tokens are spread widely: the ten largest domains hold
 \dataDomainTopTenPct\% of the tokens, the thousand largest
 \dataDomainTopThousandPct\%, and it takes \dataDomainsForHalf{} domains to
 reach half. \Cref{tab:data-domains} lists the largest. Two of the top three,
@@ -145,10 +145,10 @@ holds for the open-access journal publishers in the list.
 \end{table}
 
 \Cref{tab:data-sitetypes} groups documents by the ending of their domain name.
-Commercial \texttt{.com} sites supply more than half the tokens. Academic and
-government sites together supply about 7\%, so ``educational'' here describes
-the content the classifier selected, not the kind of institution publishing
-it.
+Commercial \texttt{.com} sites supply more than half the tokens, and academic
+and government sites together supply about 7\%. Most of the text the
+classifier judged educational is therefore published by sites that are neither
+academic nor governmental.
 
 \begin{table}[ht]
   \centering
@@ -209,13 +209,12 @@ scheme for assigning subjects and is left for later.
 \paragraph{Duplicates.}
 \dataDupExtraDocs{} documents (\dataDupExtraDocPct\%) are exact copies of the
 text of an earlier document, and they hold \dataDupExtraTokenPct\% of the
-tokens. The copies are spread thinly: the most repeated text appears
+tokens. No text is repeated often; the most repeated one appears
 \dataDupLargestGroup{} times. Separately, \dataDupUrlDocs{} documents share
 their URL with an earlier one, and \dataDupUrlSameTextPct\% of those have
 identical text as well, which is what one expects when the same page is
-captured by several crawls. Duplicates matter beyond wasted computation: if a
-text appears in both the training and the validation split, validation loss
-partly measures memorization.
+captured by several crawls. If a text appears in both the training and the
+validation split, validation loss partly measures memorization.
 
 \paragraph{Language.}
 Every document is labelled English. Language-identification scores range from
@@ -244,17 +243,18 @@ we intend to use as the separator between documents, occurs inside
 
 \subsection{Consequences for the pipeline}
 
-The measurements bear on four decisions for the next step:
-\begin{itemize}
-  \item \textbf{Budget.} The corpus holds \dataTokensB{} billion tokens in our
-    tokenizer. The 300M model's planned 6 billion tokens fit in one pass; the
-    1B model's planned 20 billion need two passes or more data.
-  \item \textbf{Packing.} Long documents must be continued across context
-    windows, or \dataBeyondFirstWindowPct\% of the tokens are lost.
-  \item \textbf{Duplicates.} Exact duplicates should at least be kept on one
-    side of the training and validation split; removing them altogether would
-    cost \dataDupExtraTokenPct\% of the tokens.
-  \item \textbf{Separator.} The literal end-of-text strings found inside
-    documents are few enough to leave or to remove; either way the choice
-    should be explicit.
-\end{itemize}
+The measurements bear on four decisions for the next step.
+
+The corpus holds \dataTokensB{} billion tokens in our tokenizer. The 300M
+model's planned 6 billion tokens fit in one pass, while the 1B model's planned
+20 billion need two passes or more data.
+
+Long documents must be continued across context windows, or
+\dataBeyondFirstWindowPct\% of the tokens are lost.
+
+Exact duplicates should at least be kept on one side of the training and
+validation split. Removing them altogether would cost
+\dataDupExtraTokenPct\% of the tokens.
+
+The end-of-text strings found inside \dataDocsWithEndOfText{} documents can
+be left in or removed. We have not yet chosen.

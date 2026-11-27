@@ -13,8 +13,8 @@ using the tokenizer published with \smalltok{}~\citep{allal2025smollm2}.
 
 As a planning reference we take roughly 20 training tokens per parameter, the
 ratio at which \citet{hoffmann2022chinchilla} found compute to be spent
-optimally: about 6B tokens for the 300M model and 20B for the 1B model. These
-are budgets for planning, not targets that promise a given quality.
+optimally: about 6B tokens for the 300M model and 20B for the 1B model. We use
+these figures only to size the runs.
 
 \subsection{Compute constraints}
 
@@ -26,7 +26,7 @@ experiment: a restart continues the learning-rate schedule and the pass through
 the data exactly where the previous job stopped. \Cref{sec:checkpointing}
 describes how.
 
-Storage shapes the design as well. The home filesystem has a 40\,GB quota, so
+The home filesystem has a 40\,GB quota, so
 the software environment, datasets and checkpoints live on a scratch
 filesystem. Scratch deletes files older than 60 days, so any checkpoint worth
 keeping is uploaded to the Hugging Face Hub.
@@ -57,6 +57,6 @@ batch per GPU.
   \end{tabular}
 \end{table}
 
-Network access from compute nodes means that metrics can be logged live and
-checkpoints uploaded from inside a job, without a separate synchronization
-step on the login node.
+Because compute nodes have network access, a job can log metrics live and
+upload its own checkpoints, so nothing has to be synchronized from the login
+node afterwards.
