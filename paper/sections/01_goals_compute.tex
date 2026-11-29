@@ -7,13 +7,13 @@ The aim of this project is to build, and to understand, a reliable pipeline for
 pre-training a language model from random weights. Model quality is secondary:
 every component should be simple enough to inspect, and every design decision
 should be recorded with its reason. We train a Llama-style
-decoder~\citep{touvron2023llama} at two sizes, first about 300M parameters and
+decoder~\citep{touvron2023llama} at two sizes, first about 360M parameters and
 then about 1B, on English web text from \fwedu{}~\citep{penedo2024fineweb},
 using the tokenizer published with \smalltok{}~\citep{allal2025smollm2}.
 
 As a planning reference we take roughly 20 training tokens per parameter, the
 ratio at which \citet{hoffmann2022chinchilla} found compute to be spent
-optimally: about 6B tokens for the 300M model and 20B for the 1B model. We use
+optimally: about 7B tokens for the 360M model and 20B for the 1B model. We use
 these figures only to size the runs.
 
 \subsection{Compute constraints}

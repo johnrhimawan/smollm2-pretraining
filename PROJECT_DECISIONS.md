@@ -247,12 +247,12 @@ they do not include the full tokenized datasets in the table above.
 | Choice | Status | Decision |
 | --- | --- | --- |
 | Tokenizer | Confirmed | `HuggingFaceTB/SmolLM2-360M`, revision `f8027fd0eaeea54caa13c31d31b9fdc459c38b49`. Vocabulary 49,152 (checked), so token IDs fit `uint16`. `<|endoftext|>` (ID 0) is the only BOS/EOS token and serves as the document separator; there is no pad token. |
-| 300M configuration | Working default | Width 1024, 20 layers, 16 heads, MLP width 2816, tied embeddings: 307,274,752 parameters (checked by `tests/test_model.py`). |
+| 360M configuration | Confirmed (2026-11-28) | SmolLM2-360M's published shape exactly: width 960, 32 layers, 15 heads sharing 5 key/value heads, MLP width 2560, tied embeddings, rotary base 100,000, norm epsilon 1e-5, initializer range 0.02: 361,821,120 parameters. Only the context length differs (2,048 against 8,192). `tests/test_model.py` checks the configuration against the published one. This replaces the earlier 20-layer, width-1024 default (307M), which had no evidence behind it; the released SmolLM2-360M now serves as a reference on our validation set. |
 | 1B configuration | Working default | Width 1536, 32 layers, 24 heads, MLP width 4096, tied embeddings: 981,566,976 parameters (checked by the same test). |
 | Shard format | Working default | Flat `uint16` files of about 100M tokens plus a JSON manifest. Documents are shuffled once at preprocessing and separated by `<|endoftext|>`. |
 | Validation split | Working default | About 10M tokens, held out by document. |
 | Data position | Working default | Shard index plus offset; each GPU rank reads interleaved windows. |
-| Optimizer start point | Working default | AdamW, peak learning rate 6e-4 (300M) or 3e-4 (1B), betas 0.9/0.95, weight decay 0.1, clipping at 1.0, about 1% warmup, cosine decay to 10% of peak. To be checked by a short sweep in the pilot. |
+| Optimizer start point | Working default | AdamW, peak learning rate 6e-4 (360M) or 3e-4 (1B), betas 0.9/0.95, weight decay 0.1, clipping at 1.0, about 1% warmup, cosine decay to 10% of peak. To be checked by a short sweep in the pilot. |
 | Effective batch | Working default | About 256 sequences × 2,048 tokens (roughly 0.5M tokens) per update; the microbatch is set after benchmarking. |
 | Job continuation | Working default | Trap the walltime signal, write a checkpoint atomically (temporary directory, then rename), and resubmit the job. |
 | Dependencies | Confirmed | Pinned in `uv.lock`: Python 3.12, torch 2.15.0 (CUDA 13.2 build), transformers 5.24.1, wandb 0.31.2. |
@@ -272,9 +272,9 @@ milestone checkpoints must be uploaded to Hugging Face to survive.
 | 2. Model and loop | Explicit training loop on the tiny model. | It overfits a single batch. |
 | 3. Checkpoint and resume | Full training state saved and restored. | An interrupted run matches an uninterrupted one on batches, counters, learning rate and loss. |
 | 4. Logging | Local JSONL metrics and W&B with run resumption. | One run continues across two jobs in a single W&B run. |
-| 5. Benchmark | 300M model on one GPU, then two with DDP. | Peak memory and tokens/second are measured and the microbatch is chosen. |
-| 6. Pilot | 300M model for about 500M tokens, with a deliberate kill and resubmission and a short learning-rate sweep. | Loss curves are sane and the resubmission is seamless. |
-| 7. Full 300M run | About 6B tokens. | Milestone uploaded to Hugging Face. |
+| 5. Benchmark | 360M model on one GPU, then two with DDP. | Peak memory and tokens/second are measured and the microbatch is chosen. |
+| 6. Pilot | 360M model for about 500M tokens, with a deliberate kill and resubmission and a short learning-rate sweep. | Loss curves are sane and the resubmission is seamless. |
+| 7. Full 360M run | About 7B tokens (20 per parameter). | Milestone uploaded to Hugging Face. |
 | 8. 1B run | Re-benchmark, then about 20B tokens across chained jobs. | Milestone uploaded to Hugging Face. |
 
 The 10BT sample holds only about 10B tokens, so the 1B run needs either two
@@ -304,6 +304,44 @@ phase 1: 23.0% of tokens lie beyond the first 2,048 tokens of their document;
 
 **Backlog (user, 2026-11-27):** analysis of subject areas, pending a scheme
 for assigning subjects.
+
+### Model (2026-11-28)
+
+The user chose SmolLM2-360M's architecture for the small model, so "300M" in
+sections 1–7 now means this 362M model, and its reference budget at 20 tokens
+per parameter is about 7.2B tokens.
+
+The user chose to write the model code ourselves and check it against Hugging
+Face's Llama class, for the learning value of seeing the architecture in code.
+`src/llm_pretraining/model.py` is the model in plain PyTorch, with the same
+parameter names as `LlamaForCausalLM`; `src/llm_pretraining/hf.py` converts in
+both directions. Loaded with SmolLM2-360M's published weights, our code gives
+logits identical to the Hugging Face model's on CPU in float32 (maximum
+difference 0), and the test fails when the rotary rotation, the key/value head
+grouping or the rotary base is deliberately altered.
+
+Weight initialisation (user's choice, 2026-11-29): depth-scaled, as in GPT-2.
+Every weight matrix is Normal(0, 0.02) except the last matrix of each residual
+branch (`o_proj`, `down_proj`), which is Normal(0, 0.02 / sqrt(2L)), 0.0025
+for 32 layers; norm gains start at 1. This departs from Hugging Face's Llama
+default of 0.02 everywhere. Step-0 measurements on the 360M model (8 x 512
+corpus tokens) against the two alternatives:
+
+| | Flat 0.02 | Depth-scaled | Zero branch outputs |
+|---|---|---|---|
+| Starting loss (ln V = 10.80) | 11.00 | 10.97 | 18.99 |
+| Residual stream RMS, embedding -> block 32 | 0.02 -> 2.22 | 0.02 -> 0.255 | 0.02 -> 0.02 |
+| Embedding share of stream variance after block 1 | 0.8% | 35% | 100% |
+| Gradient amplification across block 1 | 47x | 3.8x | 1x |
+| Gradient on q/k/v and MLP input matrices | non-zero | non-zero | exactly 0 |
+
+Zero was ruled out because, with tied embeddings, each token gives itself a
+logit of D x 0.02 = 19.2 and the model starts by predicting a repeat of the
+current token. No training comparison has been run; a flat-versus-depth-scaled
+comparison in the phase 6 pilot was offered and not requested.
+
+Still under discussion with the user: the shape of the 1B model, for which
+SmolLM2 has no counterpart.
 
 ### Still open
 
