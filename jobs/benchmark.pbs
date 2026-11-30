@@ -1,0 +1,39 @@
+#!/bin/bash
+#PBS -P CFP04-CF-079
+#PBS -N llmpt_bench
+#PBS -q auto
+#PBS -j oe
+#PBS -l select=1:ngpus=2
+#PBS -l walltime=01:00:00
+# Short runs of the 360M model that measure memory per window and tokens per
+# second: micro-batch sizes on one GPU, compilation on and off, then the real
+# two-GPU layout. A run that fails (e.g. out of memory) does not stop the rest.
+# Submit from the repo root:
+#   qsub -o /scratch/$USER/llm-pretraining/logs/ jobs/benchmark.pbs
+set -uo pipefail
+cd "$PBS_O_WORKDIR"
+source env.sh
+source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+hostname; nvidia-smi --query-gpu=name,memory.total --format=csv
+common="out_dir=$LLMPT_ROOT/runs/benchmark-$PBS_JOBID eval_every=100000 log_every=10"
+
+one_gpu() {  # micro-batch size, compile, steps
+    echo "=== 1 GPU, micro-batch $1, compile $2"
+    CUDA_VISIBLE_DEVICES=0 python -m llm_pretraining.train configs/360m.yaml $common \
+        run_name="1gpu-mb$1-compile$2" micro_batch_size="$1" windows_per_update="$1" \
+        compile="$2" max_steps="$3"
+}
+two_gpus() {  # micro-batch size, compile, steps
+    echo "=== 2 GPUs, micro-batch $1, compile $2, 256 windows per update"
+    torchrun --nproc_per_node=2 -m llm_pretraining.train configs/360m.yaml $common \
+        run_name="2gpu-mb$1-compile$2" micro_batch_size="$1" compile="$2" max_steps="$3"
+}
+
+one_gpu 8 false 30
+one_gpu 16 false 30
+one_gpu 32 false 30
+one_gpu 32 true 50
+one_gpu 64 false 20
+two_gpus 32 false 20
+two_gpus 32 true 30
+echo BENCHMARK DONE

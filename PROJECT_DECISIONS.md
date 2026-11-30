@@ -379,9 +379,68 @@ windows. Checked afterwards: the splits share no document or text hash, the
 separator count equals the document count in each split, and 2,000 randomly
 chosen documents per split match their source tokens exactly.
 
+### Training configuration (2026-11-30 and 2026-12-01)
+
+The user asked for a suggested configuration for two H200 GPUs and accepted it
+("Okay let's continue and start coding"). It is in `configs/360m.yaml`:
+
+- AdamW, betas 0.9/0.95, eps 1e-8; weight decay 0.1 on matrices and the
+  embedding, none on norm gains; gradient clipping at norm 1.0.
+- Peak learning rate 6e-4 (to be checked in the pilot), linear warmup for 500
+  updates, cosine decay to 10% of peak.
+- 256 windows (524,288 tokens) per update, 14,000 updates = 7.34B tokens, 76%
+  of the training stream.
+- bf16 autocast with RMSNorm and the loss in float32; no dropout.
+- Multi-GPU by plain PyTorch `DistributedDataParallel` under `torchrun`. This
+  replaces Hugging Face Accelerate from section 8's earlier plan; the user
+  asked why and agreed after the trade-offs were laid out (Accelerate's
+  built-in state checkpointing against seeing and controlling the mechanism
+  ourselves, with our deterministic data order).
+
+Benchmark (job 742232, 360M model, H200, 2,048-token windows):
+
+| Layout | Tokens/s | Peak GPU memory |
+|---|---|---|
+| 1 GPU, micro-batch 8, uncompiled | 78,000 | 39.9 GiB |
+| 1 GPU, micro-batch 16, uncompiled | 83,000 | 75.0 GiB |
+| 1 GPU, micro-batch 32, uncompiled | out of memory | over 139.8 GiB |
+| 1 GPU, micro-batch 32, compiled | 143,000 | 108.6 GiB |
+| 2 GPUs, micro-batch 32, compiled, 256 windows/update | 283,000 | 113.6 GiB each |
+
+Uncompiled training needs about 4.4 GiB per window. Set from this by Claude,
+reported to the user: `compile: true`, `micro_batch_size: 32` (4 micro-batches
+per GPU per update). At 283,000 tokens/s the 7.34B-token run takes about 7.2
+hours. An 80 GiB H100 could not hold a micro-batch of 32. The two-GPU job
+waited about 4.4 hours in the queue (submitted 17:15, finished 21:45); single-GPU jobs had started within minutes.
+
+Decisions taken by the user on 2026-12-01:
+
+- Checkpoints every 500 updates, newest 3 kept on scratch (about 4.3 GB each).
+- Hugging Face: upload the final model only, to a private repository.
+- Tracking: Weights & Biases in addition to the JSONL log.
+- Pilot: learning-rate comparison only (3e-4, 6e-4, 1.2e-3, about 300 updates
+  each); no initialisation comparison.
+
+Implementation notes: a checkpoint holds model, optimiser, step and config.
+Data order and learning rate are functions of the step, so a resumed run
+reproduces an uninterrupted one exactly (tested on CPU). A run stops early,
+after saving, on SIGTERM or at a per-session time or step limit, and writes
+`status.json` for job scripts.
+
+Hardware checks (jobs 742764 and 742864, 360M model, two H200s): compiled and
+uncompiled training give the same losses to four digits over 20 updates; a
+run stopped after 10 updates and resumed reaches the same losses as a straight
+run (validation 8.914 in both), with gradient norms differing in the fourth
+digit, as they also do between two straight runs; SIGTERM sent to `torchrun`
+mid-run produced a checkpoint within 7 seconds and `status.json` marked the
+run unfinished. `torchrun` itself exits with status 1 after a signal, so job
+scripts must read `status.json`, not the exit status. Early stops exit with
+status 0, because `torchrun` kills the other processes on any non-zero exit.
+
 ### Still open
 
-1. W&B account/team and Hugging Face repository names (needed from phase 4).
+1. W&B and Hugging Face logins on the cluster (neither exists yet) and the
+   Hugging Face repository name for the final model.
 2. Checkpoint upload cadence and retention details.
 3. Evaluation cadence and any downstream benchmark suite beyond validation
    loss and perplexity.

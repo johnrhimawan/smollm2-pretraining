@@ -1,0 +1,47 @@
+#!/bin/bash
+#PBS -P CFP04-CF-079
+#PBS -N llmpt_verify
+#PBS -q auto
+#PBS -j oe
+#PBS -l select=1:ngpus=2
+#PBS -l walltime=01:00:00
+# Checks of the training loop on real hardware with the 360M model:
+#   A/B  compiled and uncompiled training give the same losses (one GPU)
+#   C/D  a two-GPU run stopped and resumed matches an uninterrupted one
+#   E    a two-GPU run whose torchrun receives SIGTERM saves a checkpoint and stops
+# Submit from the repo root:
+#   qsub -o /scratch/$USER/llm-pretraining/logs/ jobs/verify_gpu.pbs
+set -uo pipefail
+cd "$PBS_O_WORKDIR"
+source env.sh
+source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+hostname
+out="$LLMPT_ROOT/runs/verify-$PBS_JOBID"
+common="out_dir=$out eval_every=10 log_every=5 wandb_project="
+
+for compile in false true; do
+    echo "=== A/B: 1 GPU, compile $compile"
+    CUDA_VISIBLE_DEVICES=0 python -m llm_pretraining.train configs/360m.yaml $common \
+        run_name="compile-$compile" compile=$compile micro_batch_size=16 windows_per_update=16 \
+        max_steps=20 checkpoint_every=1000
+done
+
+two_gpus() { torchrun --nproc_per_node=2 -m llm_pretraining.train configs/360m.yaml $common "$@"; }
+echo "=== C: 2 GPUs, 20 updates straight"
+two_gpus run_name=straight max_steps=20; echo "exit status $?"
+echo "=== D: 2 GPUs, stop after 10 updates, then resume"
+two_gpus run_name=resumed max_steps=20 session_steps=10; echo "exit status $?"
+two_gpus run_name=resumed max_steps=20; echo "exit status $?"
+
+cat "$out/resumed/status.json"; echo
+
+echo "=== E: 2 GPUs, SIGTERM sent to torchrun during training"
+torchrun --nproc_per_node=2 -m llm_pretraining.train configs/360m.yaml $common \
+    run_name=signalled max_steps=200 &
+launcher=$!
+until grep -q '"step": 15, "train_loss"' "$out/signalled/log.jsonl" 2>/dev/null; do sleep 1; done
+echo "sending SIGTERM to torchrun at $(date +%T)"; kill -TERM $launcher
+wait $launcher; echo "torchrun exit status $? at $(date +%T)"
+sleep 20; pgrep -fl llm_pretraining.train || echo "no training processes left"
+ls "$out/signalled/checkpoints" 2>&1; cat "$out/signalled/status.json" 2>&1; echo
+echo VERIFY DONE
