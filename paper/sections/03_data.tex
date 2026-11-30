@@ -4,9 +4,9 @@
 
 We measured the training corpus before building anything on it. The numbers
 below cover every document and are produced by
-\texttt{scripts/analyze\_data.py}. How to shuffle the documents, split off
-validation data and pack training sequences is not yet decided, and these
-measurements inform those choices.
+\texttt{scripts/analyze\_data.py}. The measurements decided how we shuffle
+the documents, split off validation data and pack training sequences, which
+\cref{sec:data-packing} describes.
 
 \subsection{Corpus}
 
@@ -238,23 +238,70 @@ or JSON.
 The tokenizer has \dataSpecialTokens{} special tokens, and it maps their
 written forms to the special IDs wherever they occur in the text. This
 happens \dataSpecialInText{} times in the corpus. The end-of-text token, which
-we intend to use as the separator between documents, occurs inside
+we use as the separator between documents, occurs inside
 \dataDocsWithEndOfText{} documents.
 
-\subsection{Consequences for the pipeline}
+\subsection{Training and validation streams}
+\label{sec:data-packing}
 
-The measurements bear on four decisions for the next step.
+The measurements above settled how the tokenized documents become training
+data.
 
-The corpus holds \dataTokensB{} billion tokens in our tokenizer. The 360M
-model's planned 7 billion tokens fit in one pass, while the 1B model's planned
-20 billion need two passes or more data.
+\paragraph{Filtering.}
+We remove the \dataDupExtraDocs{} documents whose text exactly repeats an
+earlier document, keeping the first copy. This costs
+\dataDupExtraTokenPct\% of the tokens, and it guarantees that no validation
+document has a copy in the training data. We do not detect near-duplicates,
+such as one article published with two different footers. We also remove the
+\dataDocsWithEndOfText{} documents whose text contains the end-of-text string,
+so that the end-of-text token appears in our data only where we place it.
+The other special-token strings found in the text are left as they are.
+\num{9268154} documents remain.
 
-Long documents must be continued across context windows, or
-\dataBeyondFirstWindowPct\% of the tokens are lost.
+\paragraph{Shuffling and splitting.}
+We shuffle the remaining documents once with a fixed seed. The first
+\num{9609} documents of the shuffled order, holding 10.0 million tokens, form
+the validation set, and the other \num{9258545} form the training set. The
+split is by whole document, so no document contributes to both sides. For
+frequent checks during training we use the first \num{488} windows of the
+validation set, about one million tokens.
 
-Exact duplicates should at least be kept on one side of the training and
-validation split. Removing them altogether would cost
-\dataDupExtraTokenPct\% of the tokens.
+\paragraph{Packing.}
+Each split is written as a single token stream in which every document is
+preceded by one end-of-text token. The stream is cut into consecutive windows
+of \num{2048} tokens. A window's targets are its inputs shifted by one
+position, so the target of a window's last position is the first token of the
+next window. This uses every token and needs no padding. Giving each document
+its own sequence would instead discard the \dataBeyondFirstWindowPct\% of
+tokens beyond a document's first window, and about 60\% of each batch would be
+padding. Two properties of the packed stream follow from the length
+measurements. Most windows begin in the middle of a document, and a typical
+window contains a document boundary, after which the text is unrelated to what
+precedes it.
 
-The end-of-text strings found inside \dataDocsWithEndOfText{} documents can
-be left in or removed. We have not yet chosen.
+The windows are stored in shards of \num{48828} windows, just under
+100 million tokens each, and are shuffled again when training reads them, so
+that the consecutive windows of one long document are not seen together.
+\Cref{tab:data-splits} gives the sizes. The training stream holds 9.69 billion
+tokens. The 360M model's planned 7 billion fit in one pass, while the 1B
+model's planned 20 billion would need two passes or more data.
+
+\begin{table}[ht]
+  \centering
+  \caption{The packed training and validation streams. Token counts include
+    one end-of-text token per document.}
+  \label{tab:data-splits}
+  \begin{tabular}{lrrrr}
+    \toprule
+    Split & Documents & Tokens & Windows & Shards \\
+    \midrule
+    Training & \num{9258545} & \num{9688915969} & \num{4730916} & 97 \\
+    Validation & \num{9609} & \num{10002433} & \num{4884} & 1 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+After packing we checked the output against the tokenized documents. The two
+splits share no document. The number of end-of-text tokens in each split
+equals its number of documents. For \num{2000} randomly chosen documents per
+split, the tokens in the stream equal the document's tokens exactly.

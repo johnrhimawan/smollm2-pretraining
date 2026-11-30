@@ -340,8 +340,44 @@ logit of D x 0.02 = 19.2 and the model starts by predicting a repeat of the
 current token. No training comparison has been run; a flat-versus-depth-scaled
 comparison in the phase 6 pilot was offered and not requested.
 
-Still under discussion with the user: the shape of the 1B model, for which
-SmolLM2 has no counterpart.
+The 1B model's shape is deferred (user, 2026-11-30: "Let's stick with 360M for
+now"). SmolLM2 has no counterpart at that size, so it needs its own decision
+when the 360M run is working.
+
+### Data packing (2026-11-30)
+
+The user accepted five choices for turning documents into training data,
+implemented in `src/llm_pretraining/data/pack_dataset.py`:
+
+1. Concatenate and chunk: documents are joined into one token stream, each
+   preceded by the end-of-text ID, and the stream is cut into fixed
+   2,048-token windows. Rejected: one document per sequence (loses the 23% of
+   tokens beyond a document's first window and pads about 60% of each batch)
+   and whole-document bin packing (more machinery, still pads).
+2. Documents are shuffled once with a fixed seed before packing; windows are
+   shuffled again during training.
+3. Exact duplicates (same text hash) are removed, keeping the first copy.
+4. Validation is a random set of whole documents holding 10M tokens, taken
+   from the front of the shuffled order; its first 1M tokens are the subset
+   for frequent checks.
+5. The documents containing a literal `<|endoftext|>` are dropped, so the
+   end-of-text ID only ever marks a document start. Other special-token
+   strings in the text are left as they are.
+
+Details chosen by Claude within those decisions: the separator goes before
+each document; shards hold 48,828 windows (just under 100M tokens) plus one
+token shared with the next shard, so every window has a target for its last
+position; the final partial window of each stream is dropped.
+
+Result (job 740863, 102 s, output in
+`$LLMPT_ROOT/data/packed/fineweb-edu-10bt-seed0`, 19 GB, seed 0): of 9,672,101
+documents, 403,945 duplicates and 2 end-of-text documents were removed.
+Training: 9,258,545 documents, 9,688,915,969 tokens including separators,
+4,730,916 windows in 97 shards. Validation: 9,609 documents, 10,002,433
+tokens, 4,884 windows in one shard; the frequent-check subset is its first 488
+windows. Checked afterwards: the splits share no document or text hash, the
+separator count equals the document count in each split, and 2,000 randomly
+chosen documents per split match their source tokens exactly.
 
 ### Still open
 

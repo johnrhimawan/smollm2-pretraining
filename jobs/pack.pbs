@@ -1,0 +1,19 @@
+#!/bin/bash
+#PBS -P CFP04-CF-079
+#PBS -N llmpt_pack
+#PBS -q auto
+#PBS -j oe
+#PBS -l select=1:ngpus=1
+#PBS -l walltime=02:00:00
+# Pack the tokenized documents into shuffled training and validation shards.
+# CPU-only work that holds the 20 GB of tokens in memory; the queue's minimum
+# allocation is one GPU, which comes with 225 GB. Submit from the repo root:
+#   qsub -o /scratch/$USER/llm-pretraining/logs/ jobs/pack.pbs
+set -uo pipefail
+cd "$PBS_O_WORKDIR"
+source env.sh
+source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+hostname; nproc
+python -m llm_pretraining.data.pack_dataset \
+    --tokens-dir "$LLMPT_ROOT/data/tokens/fineweb-edu-10bt" \
+    --output-dir "$LLMPT_ROOT/data/packed/fineweb-edu-10bt-seed0"
