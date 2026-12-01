@@ -437,14 +437,53 @@ run unfinished. `torchrun` itself exits with status 1 after a signal, so job
 scripts must read `status.json`, not the exit status. Early stops exit with
 status 0, because `torchrun` kills the other processes on any non-zero exit.
 
+### Learning-rate pilot (2026-12-01)
+
+Job 742906 ran the first 1,000 updates of the full schedule (500 of warmup,
+500 near the peak, 524M tokens) at three peak learning rates on two GPUs. The
+plan had been 300 updates per run; that was changed because a 300-update run
+ends at 60% of the peak rate.
+
+| Update | 3e-4 | 6e-4 | 1.2e-3 |
+|---|---|---|---|
+| 300 (validation loss) | 5.195 | 4.931 | 4.855 |
+| 400 | 4.903 | 4.612 | 6.693 |
+| 500 | 4.597 | 4.368 | 4.190 |
+| 700 | 4.103 | 3.904 | 3.822 |
+| 900 | 3.832 | 3.688 | 3.638 |
+| 1,000 (training loss) | 3.692 | 3.570 | 3.515 |
+
+The 1.2e-3 run had a validation spike at update 400 and a gradient-norm jump
+at update 340, both during warmup at rates of 8e-4 to 1e-3, and its lead over
+6e-4 shrank from 0.18 at update 500 to 0.05 at update 900. User decision:
+**peak learning rate 6e-4**. The pilot covers 7% of the run and cannot rule out
+that 1.2e-3 would finish slightly ahead. Pilot checkpoints were deleted and
+the logs kept under `runs/pilot-lr*`.
+
+### Full run
+
+`jobs/train_360m.pbs` (12 h walltime, stops itself after 11 h, resubmits
+itself if unfinished and progressing). First submitted as job 743054 on
+2026-12-01, run name `360m`.
+
+The run finished in that one job on 2026-12-01: 14,000 updates in 7 h 32 min
+at 273k tokens per second. Validation loss 2.787 on the full 10M held-out
+tokens (perplexity 16.2), 2.828 on the 1M subset, final training loss 2.793.
+Validation loss fell at every 500-update reading.
+
+### Publishing (2026-12-01)
+
+`python -m llm_pretraining.export` converts the final checkpoint to a Hugging
+Face folder and uploads it. User decisions: private repository
+`johnrhimawan/llama-360m-fineweb-edu`, Apache-2.0 on the model card, data and
+output paths removed from the uploaded training config. The exported model's
+logits equal the checkpoint's exactly.
+
 ### Still open
 
-1. W&B and Hugging Face logins on the cluster (neither exists yet) and the
-   Hugging Face repository name for the final model.
-2. Checkpoint upload cadence and retention details.
-3. Evaluation cadence and any downstream benchmark suite beyond validation
-   loss and perplexity.
-4. Total GPU-hour budget.
+1. Evaluation beyond validation loss and perplexity.
+2. Total GPU-hour budget.
+3. The job script's self-resubmission has not been exercised.
 
 ## References consulted during planning
 

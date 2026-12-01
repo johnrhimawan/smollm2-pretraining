@@ -6,7 +6,7 @@ out_dir: $LLMPT_ROOT/runs
 max_steps: 14000
 windows_per_update: 256      # x 2,048 tokens
 micro_batch_size: 32         # per GPU per forward/backward pass; 114 GiB of an H200's 140 when compiled
-peak_lr: 6.0e-4              # to be checked in the pilot
+peak_lr: 6.0e-4              # chosen after the pilot (job 742906): 3e-4 slower, 1.2e-3 unstable
 warmup_steps: 500
 final_lr_fraction: 0.1
 weight_decay: 0.1
