@@ -1,5 +1,129 @@
 \section{Model}
 \label{sec:model}
 
-% Scope: architecture of the Llama-style decoder, the 360M and 1B configurations, parameter counts, tokenizer.
-\pending{the model and training loop are implemented (phase 2)}
+\subsection{Architecture}
+
+The model is a decoder-only transformer~\citep{vaswani2017attention} in the
+style of Llama~\citep{touvron2023llama}, written in about 200 lines of plain
+PyTorch (\texttt{src/llm\_pretraining/model.py}). We wrote it ourselves so
+that every operation in the forward pass is visible in the repository. Its
+parameter names and tensor layouts are those of the
+\texttt{LlamaForCausalLM} class in the Transformers library, so a trained
+model converts to that class by copying the state dictionary.
+
+A sequence of token ids is mapped to vectors by an embedding table and passed
+through $L$ identical blocks. Each block adds two updates to the running
+vector at every position, called the residual stream:
+\begin{align*}
+  x &\leftarrow x + \mathrm{Attention}(\mathrm{RMSNorm}(x)), \\
+  x &\leftarrow x + \mathrm{MLP}(\mathrm{RMSNorm}(x)).
+\end{align*}
+A final normalization and a linear map to vocabulary size give the logits for
+the next token. The components are the following.
+
+\begin{description}
+  \item[Normalization.] RMSNorm~\citep{zhang2019rmsnorm} divides a vector by
+    the root mean square of its entries and multiplies by a learned gain per
+    dimension. It is applied to the input of each sublayer (pre-norm), so the
+    residual stream itself is never normalized until the end.
+  \item[Attention.] Causal self-attention with grouped-query
+    attention~\citep{ainslie2023gqa}: 15 query heads of dimension 64 share 5
+    key and value heads, three queries to each. This cuts the key and value
+    projections to a third of their size.
+  \item[Position.] Rotary position embeddings~\citep{su2021roformer} rotate
+    pairs of query and key dimensions by an angle proportional to the
+    position, so the attention score between two tokens depends on their
+    distance. There are no learned position parameters.
+  \item[MLP.] The SwiGLU form~\citep{shazeer2020glu},
+    $W_\text{down}\,(\mathrm{SiLU}(W_\text{gate}\,x) \odot W_\text{up}\,x)$,
+    with three matrices and no biases.
+  \item[Output.] The output matrix is the embedding table
+    itself~\citep{press2017tying}, which saves 47 million parameters.
+\end{description}
+
+No layer has a bias and there is no dropout.
+
+\subsection{Size}
+
+We use the shape of \smalltok{}-360M~\citep{allal2025smollm2}, shown in
+\cref{tab:model-shape}, with that model's tokenizer of \num{49152} entries
+and a context of \num{2048} tokens. Copying a published shape lets us test
+our code against a reference: loaded with the published \smalltok{}-360M
+weights, our model produces the same logits as the Transformers
+implementation to within $10^{-3}$ and the same most likely next token at
+every position.
+
+\begin{table}[ht]
+  \centering
+  \caption{Shape and parameter count of the 360M model.}
+  \label{tab:model-shape}
+  \begin{tabular}{lr}
+    \toprule
+    Quantity & Value \\
+    \midrule
+    Hidden size & 960 \\
+    Blocks & 32 \\
+    Query heads, key and value heads & 15, 5 \\
+    MLP inner size & \num{2560} \\
+    Rotary base, RMSNorm epsilon & $10^{5}$, $10^{-5}$ \\
+    \midrule
+    Embedding table (shared with the output) & \num{47185920} \\
+    Attention, per block & \num{2457600} \\
+    MLP, per block & \num{7372800} \\
+    Norm gains, whole model & \num{62400} \\
+    \midrule
+    Total & \num{361821120} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Three quarters of each block's parameters are in the MLP, and the embedding
+table is 13\% of the model.
+
+\subsection{Initialization}
+\label{sec:model-init}
+
+Every matrix is drawn from a normal distribution with standard deviation
+0.02, except the last matrix of each sublayer (the attention output
+projection and $W_\text{down}$), which uses $0.02/\sqrt{2L} = 0.0025$. Norm
+gains start at one. This is the scheme of GPT-2~\citep{radford2019gpt2}: with
+$2L$ sublayers each adding to the residual stream, shrinking their output by
+$\sqrt{2L}$ keeps the stream's variance from growing with depth.
+
+We chose it after measuring three options on the untrained 360M model:
+standard deviation 0.02 everywhere (the Transformers default for Llama), the
+depth-scaled scheme, and zero for the last matrix of each sublayer.
+\Cref{tab:model-init} gives the measurements.
+
+\begin{table}[ht]
+  \centering
+  \caption{The untrained 360M model under three initializations, measured on
+    8 sequences of 512 corpus tokens. A model that predicts uniformly has loss
+    $\ln \num{49152} = 10.80$.}
+  \label{tab:model-init}
+  \begin{tabular}{lrrr}
+    \toprule
+    & Flat 0.02 & Depth-scaled & Zero output \\
+    \midrule
+    Loss & 11.00 & 10.97 & 18.99 \\
+    Stream RMS after the last block & 2.22 & 0.255 & 0.02 \\
+    Embedding's share of the stream after block 1 & 0.8\% & 35\% & 100\% \\
+    Gradient growth across block 1 & $47\times$ & $3.8\times$ & $1\times$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+With flat initialization the first block's output swamps the token embedding
+it is added to: the embedding is 0.8\% of the stream after one block, so the
+model starts with the token's identity almost erased, and gradients grow
+47-fold across one block on the way back. Zero initialization keeps the embedding intact, but
+the tied output matrix then scores each token against its own embedding. The
+correct logit for ``repeat the input token'' starts at 19.2, the model
+predicts repetition with near certainty, and the loss starts at 19. The inner
+matrices of every sublayer also receive exactly zero gradient on the first
+update. The depth-scaled scheme sits between the two: the embedding remains a
+third of the stream after the first block, the loss starts near $\ln V$, and
+every matrix has a gradient from the first update.
+
+These are measurements at update zero. We did not train the three variants to
+compare their final losses.

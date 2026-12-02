@@ -1,5 +1,53 @@
 \section{Throughput and memory benchmarks}
 \label{sec:benchmarks}
 
-% Scope: peak memory and tokens per second on one and two GPUs, choice of microbatch, projected run durations.
-\pending{the benchmarks are run (phase 5)}
+Before the full run we measured speed and peak memory on the H200 with the
+360M model and \num{2048}-token windows. Each configuration ran for 30 to 50
+updates, and \cref{tab:benchmarks} reports the steady rate after the first
+interval.
+
+\begin{table}[ht]
+  \centering
+  \caption{Training throughput and peak allocated memory per GPU for the 360M
+    model on H200 GPUs (140\,GiB).}
+  \label{tab:benchmarks}
+  \begin{tabular}{llrr}
+    \toprule
+    GPUs & Micro-batch & Tokens per second & Memory (GiB) \\
+    \midrule
+    1 & 8 & \num{78000} & 39.9 \\
+    1 & 16 & \num{83000} & 75.0 \\
+    1 & 32 & \multicolumn{2}{r}{out of memory} \\
+    1 & 32, compiled & \num{143000} & 108.6 \\
+    2 & 32, compiled & \num{283000} & 113.6 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Memory.}
+Uncompiled training needs about 4.4\,GiB per window: doubling the micro-batch
+from 8 to 16 added 35\,GiB. Almost all of it is activations kept for the
+backward pass across 32 blocks. A micro-batch of 32 would need about
+145\,GiB and does not fit.
+
+\paragraph{Compilation.}
+\texttt{torch.compile} raised throughput by a factor of 1.7 and lowered
+memory enough for a micro-batch of 32 to fit in 109\,GiB, 3.4\,GiB per
+window. At a micro-batch of 16 the compiled model used 56.7\,GiB against
+75.0\,GiB uncompiled. The first compiled updates are slow while the compiler
+works, which costs about a minute per job.
+
+\paragraph{Two GPUs.}
+Two GPUs gave 1.98 times the throughput of one, so the gradient exchange
+between processes costs about 1\%. At \num{283000} tokens per second the 7.34
+billion tokens of the full run take 7.2 hours.
+
+\paragraph{Consequences.}
+We train compiled with a micro-batch of 32, four micro-batches per GPU per
+update. The setting fills 81\% of an H200 and would not fit the cluster's
+80\,GiB H100 nodes, which would need a micro-batch of 16.
+
+\paragraph{Queue time.}
+The two-GPU benchmark job waited 4.4 hours in the queue. The two-GPU pilot
+job waited 8 minutes and the full run started at once, so the wait depends on
+the day. Our one-GPU jobs started within minutes.

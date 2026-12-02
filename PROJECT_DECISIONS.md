@@ -453,8 +453,9 @@ ends at 60% of the peak rate.
 | 900 | 3.832 | 3.688 | 3.638 |
 | 1,000 (training loss) | 3.692 | 3.570 | 3.515 |
 
-The 1.2e-3 run had a validation spike at update 400 and a gradient-norm jump
-at update 340, both during warmup at rates of 8e-4 to 1e-3, and its lead over
+The 1.2e-3 run had a validation spike at update 400 (during warmup) and, found
+later when plotting the logs, a gradient norm of 18.4 at update 540 at the
+peak rate, where training loss rose from 4.06 to 4.70. Its lead over
 6e-4 shrank from 0.18 at update 500 to 0.05 at update 900. User decision:
 **peak learning rate 6e-4**. The pilot covers 7% of the run and cannot rule out
 that 1.2e-3 would finish slightly ahead. Pilot checkpoints were deleted and
@@ -479,11 +480,27 @@ Face folder and uploads it. User decisions: private repository
 output paths removed from the uploaded training config. The exported model's
 logits equal the checkpoint's exactly.
 
+### Evaluation (2026-12-02)
+
+User decisions: run out-of-domain perplexity (WikiText-103), BLiMP, the
+SmolLM2 multiple-choice set and the generation tasks (TriviaQA, GSM8K);
+write perplexity and BLiMP ourselves (`src/llm_pretraining/evaluate.py`) and
+use lm-evaluation-harness 0.4.13 for the benchmark tasks; run the published
+SmolLM2-360M and GPT-2 medium through the same code as references.
+
+Job 744437 (one GPU, 1 h 41 min). Our model is level with GPT-2 medium and 5
+to 20 points behind SmolLM2-360M on multiple choice; all three are within 1.3
+points on BLiMP. The harness reproduces SmolLM2's published scores to within
+2 points except Winogrande. CommonsenseQA is uninformative in the harness's
+letter format (all models at chance). Full table in the report's Evaluation
+section; result files in `paper/data/eval/`. The user judged the result
+reasonable for the amount of data.
+
 ### Still open
 
-1. Evaluation beyond validation loss and perplexity.
-2. Total GPU-hour budget.
-3. The job script's self-resubmission has not been exercised.
+1. The job script's self-resubmission has not been exercised.
+2. Next training step after the 360M wrap-up: more data, or the 1B model.
+3. Total GPU-hour budget.
 
 ## References consulted during planning
 

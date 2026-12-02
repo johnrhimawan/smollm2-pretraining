@@ -24,7 +24,18 @@
 \maketitle
 
 \begin{abstract}
-\pending{the full 360M run (phase 7)}
+We describe a complete pipeline for pre-training a Llama-style language
+model from random weights on a shared cluster that allows two GPUs per job,
+and report one run of it. The model has 362 million parameters in the shape
+of SmolLM2-360M and is written in plain PyTorch, as is the training loop. It
+was trained on 7.34 billion tokens of FineWeb-Edu in 7.5 hours on two H200
+GPUs and reaches a validation loss of 2.787 nats per token (perplexity 16.2).
+The report follows the pipeline in order: the data and how it is packed, the
+model and its initialization, the training loop, checkpointing that makes an
+interrupted run equal an uninterrupted one, logging, throughput and memory
+measurements, a learning-rate pilot and the final run. Each design choice is
+given with the measurement behind it, and the limitations are listed at the
+end.
 \end{abstract}
 
 \input{sections/01_goals_compute}
@@ -35,6 +46,7 @@
 \input{sections/06_logging}
 \input{sections/07_benchmarks}
 \input{sections/08_results}
+\input{sections/09_evaluation}
 
 \bibliographystyle{plainnat}
 \bibliography{refs}

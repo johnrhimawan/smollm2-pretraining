@@ -1,5 +1,143 @@
 \section{Results}
 \label{sec:results}
 
-% Scope: pilot and learning-rate sweep, the full 360M run, the 1B run, loss curves, lessons learned.
-\pending{the pilot (phase 6); extended after the full runs (phases 7 and 8)}
+\subsection{Learning-rate pilot}
+\label{sec:results-pilot}
+
+To choose the peak learning rate we ran the first \num{1000} updates of the
+full run's schedule, 524 million tokens, at three peak rates: $3 \times
+10^{-4}$, $6 \times 10^{-4}$ and $1.2 \times 10^{-3}$. Everything else,
+including the seed and the data order, was the same. A run of this length
+passes the 500-update warmup and spends 500 updates near the peak.
+\Cref{tab:pilot} and \cref{fig:pilot} show the outcome.
+
+\begin{table}[ht]
+  \centering
+  \caption{Validation loss on one million tokens during the learning-rate
+    pilot.}
+  \label{tab:pilot}
+  \begin{tabular}{rrrr}
+    \toprule
+    Update & $3 \times 10^{-4}$ & $6 \times 10^{-4}$ & $1.2 \times 10^{-3}$ \\
+    \midrule
+    100 & 6.740 & 6.284 & 6.083 \\
+    300 & 5.195 & 4.931 & 4.855 \\
+    400 & 4.903 & 4.612 & 6.693 \\
+    500 & 4.597 & 4.368 & 4.190 \\
+    700 & 4.103 & 3.904 & 3.822 \\
+    900 & 3.832 & 3.688 & 3.638 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{train_pilot}
+  \caption{The learning-rate pilot. Left: validation loss every 100 updates.
+    Right: gradient norm before clipping, every 10 updates, on a logarithmic
+    scale. The dotted line marks the end of warmup.}
+  \label{fig:pilot}
+\end{figure}
+
+The lowest rate was clearly slower, 0.14 behind the middle rate at update
+900. The highest rate was ahead throughout, but it was unstable. At update
+400, during warmup, its validation loss jumped from 4.86 to 6.69 and
+recovered within about 30 updates. At update 540, at the peak rate, the
+gradient norm reached 18.4 against a typical 0.3 and the training loss rose
+from 4.06 to 4.70 before recovering. The middle rate showed nothing similar:
+its largest rise between consecutive training-loss readings was 0.1. The lead
+of the highest rate over the middle one also shrank, from 0.18 at update 500
+to 0.05 at update 900.
+
+We chose $6 \times 10^{-4}$. The pilot covers 7\% of the run, and an early
+lead from a higher learning rate often does not last, so this choice rests on
+stability and on a shrinking gap. The pilot does not show which rate would
+give the lower final loss.
+
+\subsection{The 360M run}
+\label{sec:results-run}
+
+The run completed its \num{14000} updates in a single job of 7 hours 32
+minutes on two H200 GPUs, about 15 GPU-hours. Throughput held at
+\num{273000} tokens per second, 4\% below the short benchmark.
+\Cref{fig:run} shows the loss and the learning rate, and \cref{tab:run} gives
+the validation loss at selected points.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{train_run}
+  \caption{The 360M run. Left: training loss of single updates, logged every
+    10 updates, and validation loss on one million tokens every 500 updates.
+    Right: the learning-rate schedule.}
+  \label{fig:run}
+\end{figure}
+
+\begin{table}[ht]
+  \centering
+  \caption{Validation loss of the 360M run on the one-million-token subset.}
+  \label{tab:run}
+  \begin{tabular}{rrr}
+    \toprule
+    Update & Tokens (billions) & Validation loss \\
+    \midrule
+    500 & 0.26 & 4.355 \\
+    \num{1000} & 0.52 & 3.630 \\
+    \num{2000} & 1.05 & 3.312 \\
+    \num{4000} & 2.10 & 3.109 \\
+    \num{8000} & 4.19 & 2.938 \\
+    \num{12000} & 6.29 & 2.847 \\
+    \num{14000} & 7.34 & 2.828 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+On the full validation set of 10 million tokens the final loss is 2.787 nats
+per token, a perplexity of 16.2. The one-million-token subset reads 2.828.
+The difference comes from which documents fall in the subset: the loss of
+single windows has a standard deviation of about 0.4.
+
+The validation loss fell at each of the 28 evaluations. After warmup the
+gradient norm exceeded the clipping threshold in one logged update out of
+\num{1351}. The final training loss, 2.793, is level with the validation
+loss, as expected when no training window is seen twice. Almost half of the
+improvement after update 500 came in the 500 updates that followed, and
+the loss was still falling by about 0.004 per 500 updates at the end, when
+the learning rate had reached its floor.
+
+\paragraph{Samples.}
+The model continues text fluently and stays on topic, and it makes the errors
+expected at this size. Three continuations, sampled with nucleus probability
+0.9 and temperature 0.8, prompts in italics:
+
+\begin{quote}
+\emph{The water cycle} is one of the most important processes in the Earth's
+natural and human-made environment, which helps to sustain life on earth. The
+study of the water cycle is a very important component of the scientific
+research on water and climate.
+
+\emph{In 1969, the Apollo 11 mission} landed the first man on the moon. The
+moon was the first place humanity had ever landed. In 1972, the Apollo 11
+mission landed the first man on the moon.
+
+\emph{To solve the equation 2x + 3 = 11, we} need to find the value of x.
+2x = 11 2x = 3 3x = 4 4x = 11 Now, what can we do?
+\end{quote}
+
+The second sample repeats itself and changes the date. The third has the form
+of algebra without the arithmetic.
+
+\paragraph{Release.}
+The final checkpoint was converted to the Transformers format and uploaded to
+a private repository on the Hugging Face Hub. The converted model's logits
+equal those of the training checkpoint exactly.
+
+\subsection{Limitations}
+
+The run used one seed, so we cannot say how much the final loss would vary
+between runs. The learning rate was chosen from a pilot covering 7\% of
+training, and the initialization from measurements at update zero. The
+validation documents come from the same distribution as the training data,
+with near-duplicates not removed; \cref{sec:evaluation} adds measurements on
+other text and tasks. The job
+chaining of \cref{sec:checkpointing} was verified in parts and has not run
+end to end. The 1B model named in \cref{sec:goals} has not been trained.

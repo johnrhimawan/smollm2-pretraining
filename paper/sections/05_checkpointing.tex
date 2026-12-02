@@ -1,5 +1,82 @@
 \section{Checkpointing and recovery}
 \label{sec:checkpointing}
 
-% Scope: checkpoint contents, atomic writes, walltime handling and job resubmission, the interrupted-versus-uninterrupted equivalence test.
-\pending{checkpointing and recovery are verified (phase 3)}
+A job on the cluster can end before training does: the walltime runs out, the
+node fails, or the scheduler kills the job. The pipeline is built so that a
+run continued from a checkpoint is the same experiment as one that was never
+interrupted.
+
+\paragraph{What a checkpoint holds.}
+A checkpoint contains the model weights, the optimizer state (Adam's two
+running averages per parameter), the number of updates completed and the
+configuration. That is three float32 copies of the model, 4.3\,GB. Nothing
+else is needed, because the learning rate and the data order are functions of
+the update number (\cref{sec:training}). There is no data-loader position or
+random-generator state to save.
+
+\paragraph{Writing.}
+A checkpoint is written every 500 updates, about 16 minutes apart, under a
+temporary name and then renamed. A job killed in the middle of a write leaves
+a temporary file behind and the previous checkpoint intact. The newest three
+are kept.
+
+\paragraph{Resuming.}
+At start, the trainer looks for the newest checkpoint in the run's directory
+and continues from it. It refuses to continue if any setting that defines the
+experiment differs from the saved configuration. Settings that only affect
+the session, such as the micro-batch size or the time limit, may change.
+
+\paragraph{Stopping on purpose.}
+The trainer stops cleanly in three cases: it receives SIGTERM, a time limit
+for the session passes, or a step limit for the session is reached. The
+signal handler only sets a flag. After each update the processes exchange
+their flags, and if any process wants to stop, all stop at the same update,
+save a checkpoint and exit with status zero. At the end the trainer writes a
+small file, \texttt{status.json}, recording the update reached and whether
+the run is finished.
+
+\paragraph{Job chaining.}
+The job script requests 12 hours and tells the trainer to stop after 11.
+After the trainer exits, the script reads \texttt{status.json}. If the run is
+unfinished and advanced during the job, the script submits itself again. The
+check for progress prevents a broken run from resubmitting forever.
+
+\subsection{Verification}
+
+On CPU with a small model, a run of 12 updates and a run stopped after 7
+updates and resumed end with identical weights, bit for bit. A second test
+sends SIGTERM to a real training process and checks that it saves and exits.
+
+On two H200 GPUs with the 360M model (\cref{tab:checkpoint-check}), a run
+stopped after 10 updates and resumed matched a straight run of 20 in every
+logged loss. Gradient norms differed in the fourth digit, which is also the
+difference between two straight runs, since some GPU operations are not
+deterministic. SIGTERM sent to \texttt{torchrun} during training produced a
+checkpoint 7 seconds later.
+
+\begin{table}[ht]
+  \centering
+  \caption{Straight and resumed training of the 360M model on two GPUs.}
+  \label{tab:checkpoint-check}
+  \begin{tabular}{lrr}
+    \toprule
+    & Straight, 20 updates & Stopped at 10, resumed \\
+    \midrule
+    Training loss at update 15 & 9.240 & 9.240 \\
+    Training loss at update 20 & 8.969 & 8.969 \\
+    Gradient norm at update 20 & 6.380 & 6.385 \\
+    Validation loss, full set & 8.914 & 8.914 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+These checks found two faults in earlier versions. The trainer first signalled
+an early stop with a non-zero exit status, which \texttt{torchrun} treats as a
+crash: it killed the other process before that one had finished. Early stops
+now exit with zero. Separately, \texttt{torchrun} itself exits with status 1
+after forwarding a signal, even when every process shut down cleanly, so a job
+script cannot use the exit status to tell a clean stop from a failure. This is
+why the script reads \texttt{status.json}.
+
+The 360M run finished inside its first job (\cref{sec:results-run}), so the
+automatic resubmission has not yet run on the cluster.

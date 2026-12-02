@@ -1,5 +1,80 @@
 \section{Training loop}
 \label{sec:training}
 
-% Scope: the explicit loop, optimizer and schedule, mixed precision, gradient accumulation and clipping, two-GPU data parallelism.
-\pending{the model and training loop are implemented (phase 2)}
+The loop is written out explicitly in \texttt{src/llm\_pretraining/train.py}
+with PyTorch alone. One file contains the schedule, the optimizer setup, the
+loss, the multi-GPU logic and checkpointing. \Cref{tab:training-config} lists
+the settings of the 360M run.
+
+\begin{table}[ht]
+  \centering
+  \caption{Training settings of the 360M run.}
+  \label{tab:training-config}
+  \begin{tabular}{ll}
+    \toprule
+    Setting & Value \\
+    \midrule
+    Optimizer & AdamW, $\beta_1 = 0.9$, $\beta_2 = 0.95$, $\epsilon = 10^{-8}$ \\
+    Weight decay & 0.1 on matrices and the embedding, 0 on norm gains \\
+    Peak learning rate & $6 \times 10^{-4}$ (\cref{sec:results-pilot}) \\
+    Schedule & linear warmup over 500 updates, cosine decay to 10\% of peak \\
+    Gradient clipping & global norm 1.0 \\
+    Tokens per update & \num{524288} (256 windows of \num{2048}) \\
+    Updates & \num{14000}, which is 7.34 billion tokens \\
+    Precision & bfloat16 autocast; RMSNorm and the loss in float32 \\
+    Dropout & none \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Objective.}
+Each window holds \num{2049} tokens. The first \num{2048} are the input and
+the last \num{2048} are the targets, and the loss is the mean cross-entropy
+of the next-token prediction over all positions, in nats per token.
+
+\paragraph{Optimizer and schedule.}
+We use AdamW~\citep{loshchilov2019adamw}. Weight decay applies to every
+matrix, including the embedding table, and is switched off for the norm
+gains, whose natural value is one and which decay would pull toward zero. The
+learning rate rises linearly for 500 updates and then follows half a cosine
+down to a tenth of its peak at the last update. It is a function of the
+update number alone, which matters for restarts (\cref{sec:checkpointing}).
+7.34 billion tokens is 76\% of the training stream, so no window is seen
+twice.
+
+\paragraph{Mixed precision.}
+The forward and backward passes run under bfloat16 autocast, which halves
+activation memory and uses the GPU's faster half-precision arithmetic. The
+weights and the optimizer state stay in float32. Two operations are kept in
+float32 inside the forward pass: the mean of squares in RMSNorm, and the
+cross-entropy, because a log-softmax over \num{49152} entries loses accuracy
+at 16 bits. bfloat16 has the exponent range of float32, so no gradient
+scaling is needed.
+
+\paragraph{Gradient accumulation.}
+One update uses 256 windows, more than a GPU can hold at once. Each GPU
+processes its 128 windows as 4 micro-batches of 32, adding up the gradients,
+and the optimizer steps once at the end. Each micro-batch loss is divided by
+4, so the accumulated gradient equals the gradient of the mean loss over all
+windows. A test confirms that one batch of 8 and two micro-batches of 4 give
+the same weights to within rounding.
+
+\paragraph{Two GPUs.}
+\texttt{torchrun} starts one process per GPU, and each wraps the model in
+PyTorch's \texttt{DistributedDataParallel}, which averages gradients across
+processes during the backward pass. Averaging is needed once per update, so
+it is disabled for the first three micro-batches and happens on the fourth.
+The windows of update $s$ are positions $256s$ to $256s + 255$ of the
+shuffled training order, and process $r$ of $n$ takes the $r$-th of $n$ equal
+slices. The data seen at each update therefore does not depend on the number
+of GPUs.
+
+\paragraph{Compilation.}
+The model is compiled with \texttt{torch.compile}. \Cref{sec:benchmarks}
+shows that this both speeds training up and reduces memory. Over 20 updates,
+compiled and uncompiled training gave the same losses to four digits.
+
+\paragraph{Data order.}
+For each pass, the window order is a permutation generated from the pair
+(seed, pass number). Any process can compute which windows belong to any
+update without stored state.

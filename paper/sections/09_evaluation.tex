@@ -1,0 +1,110 @@
+\section{Evaluation}
+\label{sec:evaluation}
+
+Validation loss on held-out \fwedu{} text measures fit to the training
+distribution. To see what the model can do elsewhere we scored it on text and
+tasks it was not trained for, and ran two reference models through the same
+code: the published \smalltok{}-360M, which has our architecture and
+tokenizer and was trained on several hundred times more data, and GPT-2
+medium~\citep{radford2019gpt2}, a 355M-parameter model of an older design.
+The reference models show whether the evaluation code gives sensible numbers
+and where our model stands.
+
+Ours is a base model with no instruction training, so most tests work by
+comparing the probabilities the model gives to pieces of text. Nothing is
+tuned on these tasks.
+
+\subsection{Method}
+
+\paragraph{Perplexity on WikiText-103.}
+We score the test split as one stream in windows of \num{1024} tokens, the
+context length of GPT-2, moved forward 512 tokens at a time. Each token is
+scored once, with at least 512 tokens of context after the first window.
+Per-token perplexity cannot be compared between models with different
+tokenizers, so we also report bits per byte of the original text, which can.
+
+\paragraph{BLiMP.}
+BLiMP has \num{67000} pairs of sentences that differ in one place, one
+grammatical and one not, across 67 phenomena. A pair counts as correct when
+the model gives the grammatical sentence the higher probability. Chance is
+50\%.
+
+Both of these are implemented in
+\texttt{src/llm\_pretraining/evaluate.py} and tested against direct
+computation.
+
+\paragraph{Benchmark tasks.}
+For multiple-choice tasks, each answer is appended to the question and the
+most probable one is the model's choice. Where the harness offers it, we
+report accuracy with each answer's probability normalized by its length. We
+use version 0.4.13 of the \texttt{lm-evaluation-harness} library with its
+default prompts. MMLU is run in its continuation form, in which the model
+scores the text of each answer. TriviaQA and GSM8K require generated answers
+that match a reference exactly, GSM8K with five worked examples in the prompt.
+
+\subsection{Results}
+
+\begin{table}[ht]
+  \centering
+  \caption{Our model and two reference models under the same evaluation
+    code. Accuracies in percent. The standard error is the sampling error of
+    our model's score.}
+  \label{tab:evaluation}
+  \small
+  \begin{tabular}{lrrrrr}
+    \toprule
+    & Chance & Ours & GPT-2 med. & \smalltok{}-360M & Std.\ err. \\
+    \midrule
+    Training tokens (billions) & & 7.3 & & & \\
+    \midrule
+    WikiText-103 bits per byte $\downarrow$ & & 1.008 & 0.922 & 0.814 & \\
+    WikiText-103 perplexity $\downarrow$ & & 19.7 & (18.2) & 11.1 & \\
+    BLiMP & 50 & 81.3 & 82.6 & 81.4 & \\
+    \midrule
+    HellaSwag & 25 & 36.8 & 39.4 & 56.3 & 0.5 \\
+    ARC easy & 25 & 51.0 & 43.6 & 68.2 & 1.0 \\
+    ARC challenge & 25 & 27.6 & 25.0 & 38.5 & 1.3 \\
+    PIQA & 50 & 64.9 & 66.4 & 71.6 & 1.1 \\
+    Winogrande & 50 & 51.6 & 53.1 & 59.4 & 1.4 \\
+    OpenBookQA & 25 & 32.8 & 30.2 & 38.0 & 2.1 \\
+    MMLU, continuation & 25 & 27.6 & 26.9 & 34.0 & 0.4 \\
+    \midrule
+    TriviaQA, exact match & 0 & 1.3 & 2.1 & 18.4 & \\
+    GSM8K, 5-shot & 0 & 1.7 & 2.1 & 3.8 & \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\Cref{tab:evaluation} gives the scores. GPT-2's perplexity is in parentheses
+because its tokens are not ours.
+
+\paragraph{The evaluation code agrees with published numbers.}
+For \smalltok{}-360M its authors report HellaSwag 54.5, an ARC average of
+53.0, PIQA 71.7, OpenBookQA 37.4 and MMLU 35.8, measured with a different
+tool. We obtain 56.3, 53.4, 71.6, 38.0 and 34.0. Winogrande differs more,
+59.4 against 52.5. On our model, our BLiMP code gives 81.3\% and the
+harness's own BLiMP task gives 81.4\%.
+
+\paragraph{Our model is level with GPT-2 medium.}
+The two are within a few points on every task. Ours is ahead on the
+school-science and knowledge tasks (ARC, OpenBookQA, MMLU), which fits its
+educational training text, and behind on HellaSwag, PIQA and on compressing
+Wikipedia text. GPT-2 was trained on 40\,GB of web text; the number of passes it made is
+not published, so we cannot compare token counts.
+
+\paragraph{More data buys knowledge, and little grammar.}
+\smalltok{}-360M is ahead by 5 to 20 points on the multiple-choice tasks and
+answers 18\% of trivia questions against our 1\%. On BLiMP the three models
+are within 1.3 points of each other. Grammar is learned early, and what
+separates the models is what they know. With one architecture and tokenizer
+in both, the gap to \smalltok{}-360M is due to training data and schedule.
+
+\paragraph{What these scores do not show.}
+On ARC challenge, Winogrande and MMLU our model is within three points of
+chance. We dropped CommonsenseQA from the table: the harness asks for an
+answer letter, and all three models score at the 20\% chance level in that
+format, including \smalltok{}-360M, whose authors report 38\% with another
+prompt. Scores on these tasks depend on prompt format, so the comparison
+between models under one code path is more reliable than any single number.
+\smalltok{}-360M may also have seen WikiText or benchmark text in training;
+we cannot check.

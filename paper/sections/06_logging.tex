@@ -1,5 +1,23 @@
 \section{Logging}
 \label{sec:logging}
 
-% Scope: local JSONL metrics, W\&B run resumption across jobs, the metrics recorded.
-\pending{logging is implemented (phase 4)}
+The trainer records the same measurements in two places. A local file,
+\texttt{log.jsonl}, gets one JSON line per record and is the source of every
+training number and figure in this report. The same records go to Weights \&
+Biases for live charts while a job runs.
+
+Every 10 updates the trainer logs the training loss of that update, the
+learning rate, the gradient norm before clipping, the number of tokens seen,
+the throughput in tokens per second since the previous record, and the peak
+GPU memory. The training loss is the mean over both GPUs' windows for a single
+update, so it is noisy. Every 500 updates it logs the validation loss on the
+first 488 validation windows, one million tokens.
+At the end of the run it also evaluates the full validation set of 10 million
+tokens.
+
+The Weights \& Biases run id is set to the run's name and the run is opened
+in resume mode. A job that continues a run therefore appends to the same
+charts, with the update number as the horizontal axis.
+
+Only the first process logs. The others compute their share of each update
+and report their loss through the same reduction that averages it.
