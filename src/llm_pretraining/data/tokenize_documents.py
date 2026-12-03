@@ -1,6 +1,7 @@
 """Tokenize the raw parquet files once, keeping every document's tokens.
 
-For each source file ``NNN_00000.parquet`` this writes, in the original document
+For each source file ``NNN_00000.parquet`` (or ``NNN_MMMMM.parquet``, named
+``NNN_MMMMM`` in the output) this writes, in the original document
 order:
 
 * ``NNN.tokens.bin``  -- all token IDs as one flat ``uint16`` array, with no
@@ -37,7 +38,8 @@ def load_tokenizer():
 
 def tokenize_file(job: tuple[Path, Path, int | None]) -> dict:
     source, output_dir, max_row_groups = job
-    stem = source.name.split("_")[0]
+    # 10BT files are NNN_00000.parquet; 100BT has several files per NNN.
+    stem = source.stem.removesuffix("_00000")
     summary_path = output_dir / f"{stem}.json"
     if summary_path.exists():
         return json.loads(summary_path.read_text())
@@ -102,6 +104,7 @@ def main() -> None:
     parser.add_argument("--input-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--dataset-revision", required=True)
+    parser.add_argument("--subset", default="sample/10BT", help="recorded in the manifest")
     parser.add_argument("--workers", type=int, default=len(os.sched_getaffinity(0)))
     parser.add_argument(
         "--max-row-groups",
@@ -127,7 +130,7 @@ def main() -> None:
     manifest = {
         "dataset": "HuggingFaceFW/fineweb-edu",
         "dataset_revision": args.dataset_revision,
-        "subset": "sample/10BT",
+        "subset": args.subset,
         "tokenizer": TOKENIZER_NAME,
         "tokenizer_revision": TOKENIZER_REVISION,
         "special_tokens_added": False,

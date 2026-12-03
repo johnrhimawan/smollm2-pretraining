@@ -496,11 +496,80 @@ letter format (all models at chance). Full table in the report's Evaluation
 section; result files in `paper/data/eval/`. The user judged the result
 reasonable for the amount of data.
 
+### Job resubmission test (2026-12-03)
+
+A 40-update run that stops after 20 was used to exercise the job script's
+self-resubmission. The first attempt (job 745914) saved its checkpoint and then
+failed with `qsub: command not found`: compute nodes do not have the PBS
+commands on `PATH`. The script now falls back to
+`/cm/shared/apps/pbspro/current/bin/qsub` and passes only `RUN_NAME` and
+`TRAIN_ARGS` to the next job. The retest passed: job 746659 stopped at update 20
+and submitted job 746723, which resumed at update 20 and finished at 40.
+
+### 1.7B model (2026-12-02 and 2026-12-03)
+
+Decisions, with who made them:
+
+1. Size and shape. The user asked to move on to "the 1B model" and gave no
+   preference on shape or data, then said to refer to SmolLM2-1.7B and chose to
+   adopt its exact shape: hidden 2048, 24 blocks, 32 heads with 32 key/value
+   heads, MLP 8192, RoPE base 130000, 1,711,376,384 parameters. The
+   implementation reproduces the published model's logits.
+2. Token budget. The user chose 34B tokens (20 per parameter, as for the 360M
+   run) over one pass of the 19.0B already packed, two passes, or a shorter run.
+3. Learning rate. The user chose a pilot of 3e-4 against 6e-4, 1,000 updates
+   each (job 746850). Warmup stays at 500 updates, carried over from the 360M
+   run by Claude; the pilot tests its stability.
+4. Disk space. The scratch quota is 1 TB with about 160 GB free. The user chose
+   to delete raw parquet files once tokenized, and the 19B packed set after the
+   pilot. The dataset revision and file lists are pinned, so the raw files can
+   be fetched again.
+
+Data so far:
+
+- First extension (job 746021): 16 files of the 100BT sample, 11,211,508
+  documents and 11.72B tokens. Packed with the 10BT documents and the unchanged
+  validation set into `fineweb-edu-19bt-seed0`: 18,155,628 training documents,
+  19,039,240,262 stream tokens, 9,296,504 windows. 2,718,369 duplicate
+  documents were removed, against 403,945 for the 10BT sample alone, so about a
+  fifth of the new documents repeated existing ones.
+- Second extension (job 747361): 28 more files
+  (`configs/fineweb-edu-100bt-files-2.txt`), 19,480,497 documents and 20.36B
+  tokens. All three token sets were packed with the unchanged validation set
+  (byte-identical file) into `fineweb-edu-34bt-seed0`: 32,077,914 training
+  documents, 33,744,756,933 stream tokens, 16,476,932 windows in 338 shards.
+  8,276,578 duplicates were removed from 40,364,106 documents. The 19B packed
+  set and all raw parquet files were then deleted.
+
+Benchmark (jobs 746025 and 746667, compiled):
+
+| Layout | Micro-batch | Tokens/s | GPU memory |
+|---|---|---|---|
+| 1 GPU, one micro-batch per update | 8 | 43,600 | 64.5 GiB |
+| 1 GPU, one micro-batch per update | 16 | 45,300 | 106.7 GiB |
+| 1 GPU | 32 | out of memory | |
+| 2 GPUs, 256 windows per update | 8 | 83,700 | 86.2 GiB |
+| 2 GPUs, 256 windows per update | 16 | out of memory | |
+
+Accumulating gradients over several micro-batches under DDP costs about 22 GiB
+more than a single micro-batch per update. The cause has not been investigated.
+The run uses micro-batch 8. At 83,700 tokens/s, 34B tokens take about 113 hours
+on two GPUs (226 GPU-hours), so two chained 72-hour jobs.
+
+Learning-rate pilot (job 746850, 1,000 updates each on the 19B corpus, warmup
+500): validation loss at update 900 was 3.580 at 3e-4 and 3.526 at 6e-4.
+Neither diverged. At 6e-4 the training loss rose by 0.12 around update 780 and
+recovered within 30 updates. The user chose 6e-4, and checkpoints every 1,000
+updates keeping the last 3 (about 20 GB each).
+
+The run (`configs/1.7b.yaml`, `jobs/train_1.7b.pbs`): 64,363 updates, one pass
+over the 33.7B-token corpus, 19.7 tokens per parameter, about 113 hours on two
+GPUs in two chained 72-hour jobs. Each job stops itself after 70.5 hours.
+
 ### Still open
 
-1. The job script's self-resubmission has not been exercised.
-2. Next training step after the 360M wrap-up: more data, or the 1B model.
-3. Total GPU-hour budget.
+1. Hugging Face repository name for the 1.7B model.
+2. Total GPU-hour budget.
 
 ## References consulted during planning
 

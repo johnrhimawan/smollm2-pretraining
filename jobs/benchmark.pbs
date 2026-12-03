@@ -5,7 +5,7 @@
 #PBS -j oe
 #PBS -l select=1:ngpus=2
 #PBS -l walltime=01:00:00
-# Short runs of the 360M model that measure memory per window and tokens per
+# Short runs of a model (MODEL=360m by default; qsub -v MODEL=1.7b) that measure memory per window and tokens per
 # second: micro-batch sizes on one GPU, compilation on and off, then the real
 # two-GPU layout. A run that fails (e.g. out of memory) does not stop the rest.
 # Submit from the repo root:
@@ -15,7 +15,7 @@ cd "$PBS_O_WORKDIR"
 source env.sh
 source "$UV_PROJECT_ENVIRONMENT/bin/activate"
 hostname; nvidia-smi --query-gpu=name,memory.total --format=csv
-common="out_dir=$LLMPT_ROOT/runs/benchmark-$PBS_JOBID eval_every=100000 log_every=10"
+common="model=${MODEL:-360m} out_dir=$LLMPT_ROOT/runs/benchmark-$PBS_JOBID eval_every=100000 log_every=10"
 
 one_gpu() {  # micro-batch size, compile, steps
     echo "=== 1 GPU, micro-batch $1, compile $2"
@@ -29,11 +29,25 @@ two_gpus() {  # micro-batch size, compile, steps
         run_name="2gpu-mb$1-compile$2" micro_batch_size="$1" compile="$2" max_steps="$3"
 }
 
-one_gpu 8 false 30
-one_gpu 16 false 30
-one_gpu 32 false 30
-one_gpu 32 true 50
-one_gpu 64 false 20
-two_gpus 32 false 20
-two_gpus 32 true 30
+if [ "${MODEL:-360m}" = 360m ]; then
+    one_gpu 8 false 30
+    one_gpu 16 false 30
+    one_gpu 32 false 30
+    one_gpu 32 true 50
+    one_gpu 64 false 20
+    two_gpus 32 false 20
+    two_gpus 32 true 30
+else
+    # Larger models: compiled only, which the 360M benchmark showed to be faster and smaller.
+    # SKIP_ONE_GPU=1 repeats only the two-GPU layout.
+    if [ -z "${SKIP_ONE_GPU:-}" ]; then
+        one_gpu 8 true 40
+        one_gpu 16 true 40
+        one_gpu 32 true 40
+    fi
+    # For 1.7b, micro-batch 16 fits on one GPU without accumulation (107 GiB) but
+    # runs out of memory in this layout, so 8 is measured first.
+    two_gpus 8 true 40
+    two_gpus 16 true 40
+fi
 echo BENCHMARK DONE

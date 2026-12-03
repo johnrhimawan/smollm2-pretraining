@@ -1,0 +1,16 @@
+sample/100BT/000_00000.parquet
+sample/100BT/000_00009.parquet
+sample/100BT/001_00008.parquet
+sample/100BT/002_00006.parquet
+sample/100BT/003_00005.parquet
+sample/100BT/004_00004.parquet
+sample/100BT/005_00002.parquet
+sample/100BT/006_00001.parquet
+sample/100BT/007_00000.parquet
+sample/100BT/007_00009.parquet
+sample/100BT/008_00008.parquet
+sample/100BT/009_00006.parquet
+sample/100BT/010_00005.parquet
+sample/100BT/011_00004.parquet
+sample/100BT/012_00002.parquet
+sample/100BT/013_00001.parquet

@@ -19,11 +19,16 @@ source "$UV_PROJECT_ENVIRONMENT/bin/activate"
 hostname
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 
-status="$LLMPT_ROOT/runs/360m/status.json"
+# RUN_NAME and TRAIN_ARGS (extra key=value settings) can be passed with qsub -v,
+# which is how the chaining is tested on a short run.
+run_name="${RUN_NAME:-360m}"
+status="$LLMPT_ROOT/runs/$run_name/status.json"
 step_of() { python -c "import json,sys; print(json.load(open(sys.argv[1]))['step'])" "$status" 2>/dev/null || echo 0; }
 before=$(step_of)
 
-torchrun --nproc_per_node=2 -m llm_pretraining.train configs/360m.yaml session_hours=11
+# shellcheck disable=SC2086
+torchrun --nproc_per_node=2 -m llm_pretraining.train configs/360m.yaml session_hours=11 \
+    run_name="$run_name" ${TRAIN_ARGS:-}
 echo "torchrun exit status $?"
 
 # torchrun's exit status is 1 after any signal, so the run's own record decides.
@@ -33,7 +38,12 @@ if grep -q '"finished": true' "$status"; then
     echo "RUN FINISHED at update $after"
 elif [ "$after" -gt "$before" ]; then
     echo "RUN UNFINISHED at update $after (was $before): submitting the next job"
-    qsub -o "/scratch/$USER/llm-pretraining/logs/" jobs/train_360m.pbs || echo "RESUBMIT FAILED: submit jobs/train_360m.pbs by hand"
+    # Compute nodes do not have the PBS commands on PATH, so fall back to the
+    # cluster's install location.
+    qsub_bin=$(command -v qsub || echo /cm/shared/apps/pbspro/current/bin/qsub)
+    "$qsub_bin" -v "RUN_NAME=$run_name,TRAIN_ARGS=${TRAIN_ARGS:-}" \
+        -o "/scratch/$USER/llm-pretraining/logs/" jobs/train_360m.pbs \
+        || echo "RESUBMIT FAILED: submit jobs/train_360m.pbs by hand"
 else
     echo "RUN MADE NO PROGRESS (update $after): not resubmitting"
 fi

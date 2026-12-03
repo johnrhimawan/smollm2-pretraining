@@ -1,0 +1,36 @@
+#!/bin/bash
+#PBS -P CFP04-CF-079
+#PBS -N llmpt_extend
+#PBS -q auto
+#PBS -j oe
+#PBS -l select=1:ngpus=1
+#PBS -l walltime=06:00:00
+# Enlarge the corpus for the 1.7B model with files from FineWeb-Edu's 100BT
+# sample, then pack everything together with the 10BT documents. The first
+# extension tokenized the 16 files in configs/fineweb-edu-100bt-files.txt (into
+# fineweb-edu-100bt-16files) and packed a 19B-token corpus. This one tokenizes
+# the 28 files in configs/fineweb-edu-100bt-files-2.txt, which must be the only
+# files in the raw 100BT folder, and packs all three token sets. The validation
+# set is the one already packed, so validation losses stay comparable with the
+# 360M run. CPU-only work that holds about 75 GB of tokens in memory. Both
+# steps skip finished work. Submit from the repo root:
+#   qsub -o /scratch/$USER/llm-pretraining/logs/ jobs/extend_data.pbs
+set -uo pipefail
+cd "$PBS_O_WORKDIR"
+source env.sh
+source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+set -e  # stop at the first failing step
+hostname; nproc
+tokens="$LLMPT_ROOT/data/tokens"
+packed="$LLMPT_ROOT/data/packed"
+python -m llm_pretraining.data.tokenize_documents \
+    --input-dir "$LLMPT_ROOT/data/raw/fineweb-edu/sample/100BT" \
+    --output-dir "$tokens/fineweb-edu-100bt-28files" \
+    --subset "sample/100BT (28 of 140 files, second list)" \
+    --dataset-revision 87f09149ef4734204d70ed1d046ddc9ca3f2b8f9
+python -m llm_pretraining.data.pack_dataset \
+    --tokens-dir "$tokens/fineweb-edu-10bt" "$tokens/fineweb-edu-100bt-16files" \
+        "$tokens/fineweb-edu-100bt-28files" \
+    --validation-from "$packed/fineweb-edu-10bt-seed0" \
+    --output-dir "$packed/fineweb-edu-34bt-seed0"
+echo EXTEND DONE

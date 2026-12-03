@@ -1,0 +1,29 @@
+# The 1.7B run (SmolLM2-1.7B's shape) on two GPUs: 64,363 updates of 524,288
+# tokens = 33.7B tokens, one pass over the enlarged corpus (19.7 tokens per
+# parameter). About 113 hours at the benchmarked 83,700 tokens/s, so two
+# chained 72-hour jobs.
+run_name: 1.7b
+model: 1.7b
+data_dir: $LLMPT_ROOT/data/packed/fineweb-edu-34bt-seed0
+out_dir: $LLMPT_ROOT/runs
+max_steps: 64363
+windows_per_update: 256      # x 2,048 tokens
+micro_batch_size: 8          # per GPU per pass; 86 GiB of an H200's 140. 16 runs out of memory (jobs 746025, 746667)
+peak_lr: 6.0e-4              # chosen after the pilot (job 746850): val 3.526 against 3.580 for 3e-4 at update 900
+warmup_steps: 500
+final_lr_fraction: 0.1
+weight_decay: 0.1
+beta1: 0.9
+beta2: 0.95
+eps: 1.0e-8
+grad_clip: 1.0
+seed: 0
+compile: true
+log_every: 10
+eval_every: 500
+eval_batch_size: 32
+checkpoint_every: 1000       # a checkpoint is about 20 GB (weights plus two AdamW moments)
+keep_checkpoints: 3
+session_hours: 0             # set by the job script to stop before the walltime
+session_steps: 0
+wandb_project: llm-pretraining

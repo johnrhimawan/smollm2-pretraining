@@ -20,6 +20,14 @@ position. Window ``k`` of a shard is ``tokens[k*T : k*T + T + 1]``; the first
 partial window is dropped.
 
 The source token files are read into memory (about 20 GB for the 10BT sample).
+
+Several tokenized directories can be packed together; their documents are
+numbered in the order the directories are given, so on a duplicate the copy in
+the earliest directory is kept. With ``validation_from``, the validation
+documents are those of an existing packed dataset built from the first
+directory instead of a fresh draw. That is how a corpus is enlarged while
+keeping the validation set, and so the validation loss, comparable: new
+documents that repeat a validation document are dropped as duplicates.
 """
 
 import argparse
@@ -85,14 +93,19 @@ class StreamWriter:
         )
 
 
-def load_documents(tokens_dir: Path) -> tuple[list[Path], np.ndarray, np.ndarray, np.ndarray]:
+def load_documents(
+    tokens_dirs: list[Path],
+) -> tuple[list[Path], np.ndarray, np.ndarray, np.ndarray]:
     """Return the token files and, per document: file index, token count, text hash."""
-    source = json.loads((tokens_dir / "manifest.json").read_text())
-    if not source.get("complete"):
-        raise SystemExit(f"{tokens_dir} is not a complete tokenization")
-    token_files = sorted(tokens_dir.glob("*.tokens.bin"))
-    if len(token_files) != len(source["files"]):
-        raise SystemExit(f"expected {len(source['files'])} token files, found {len(token_files)}")
+    token_files = []
+    for tokens_dir in tokens_dirs:
+        source = json.loads((tokens_dir / "manifest.json").read_text())
+        if not source.get("complete"):
+            raise SystemExit(f"{tokens_dir} is not a complete tokenization")
+        found = sorted(tokens_dir.glob("*.tokens.bin"))
+        if len(found) != len(source["files"]):
+            raise SystemExit(f"expected {len(source['files'])} token files, found {len(found)}")
+        token_files += found
     file_index, lengths, hashes = [], [], []
     for index, token_file in enumerate(token_files):
         with np.load(
@@ -105,20 +118,22 @@ def load_documents(tokens_dir: Path) -> tuple[list[Path], np.ndarray, np.ndarray
 
 
 def pack(
-    tokens_dir: Path,
+    tokens_dir: Path | list[Path],
     output_dir: Path,
     seed: int,
     validation_tokens: int,
     validation_subset_tokens: int,
     windows_per_shard: int,
     context_length: int = CONTEXT_LENGTH,
+    validation_from: Path | None = None,
 ) -> dict:
+    tokens_dirs = tokens_dir if isinstance(tokens_dir, list) else [tokens_dir]
     started = time.time()
     output_dir.mkdir(parents=True, exist_ok=True)
     if (output_dir / "manifest.json").exists():
         raise SystemExit(f"{output_dir} already holds a packed dataset; choose another directory")
 
-    token_files, file_index, lengths, hashes = load_documents(tokens_dir)
+    token_files, file_index, lengths, hashes = load_documents(tokens_dirs)
     n_documents = len(lengths)
     # Offset of each document inside its own token file.
     offsets = np.zeros(n_documents, dtype=np.int64)
@@ -144,11 +159,23 @@ def pack(
     first_occurrence[np.unique(hashes, return_index=True)[1]] = True
     kept = np.flatnonzero(first_occurrence & ~has_end_of_text)
 
-    order = kept[np.random.default_rng(seed).permutation(len(kept))]
-    # Each document contributes its tokens plus one separator.
-    cumulative = np.cumsum(lengths[order] + 1)
-    n_validation = int(np.searchsorted(cumulative, validation_tokens, side="left")) + 1
-    splits = {"val": order[:n_validation], "train": order[n_validation:]}
+    if validation_from is None:
+        order = kept[np.random.default_rng(seed).permutation(len(kept))]
+        # Each document contributes its tokens plus one separator.
+        cumulative = np.cumsum(lengths[order] + 1)
+        n_validation = int(np.searchsorted(cumulative, validation_tokens, side="left")) + 1
+        splits = {"val": order[:n_validation], "train": order[n_validation:]}
+    else:
+        earlier = json.loads((validation_from / "manifest.json").read_text())
+        if earlier["source_tokens_dir"] != str(tokens_dirs[0]):
+            raise SystemExit(f"{validation_from} was not packed from {tokens_dirs[0]}")
+        with np.load(validation_from / "order.npz") as saved:
+            validation = saved["val"]
+        if not np.isin(validation, kept).all():
+            raise SystemExit("some earlier validation documents are no longer kept")
+        training = kept[~np.isin(kept, validation)]
+        training = training[np.random.default_rng(seed).permutation(len(training))]
+        splits = {"val": validation, "train": training}
 
     separator = np.array([END_OF_TEXT_ID], dtype=np.uint16)
     manifest_splits = {}
@@ -173,10 +200,15 @@ def pack(
     # of that split's stream, as an index into the tokenized documents in file order.
     np.savez(output_dir / "order.npz", val=splits["val"], train=splits["train"])
 
-    source = json.loads((tokens_dir / "manifest.json").read_text())
+    sources = [json.loads((d / "manifest.json").read_text()) for d in tokens_dirs]
     manifest = {
-        "source": {key: source[key] for key in source if key != "files"},
-        "source_tokens_dir": str(tokens_dir),
+        "source": {key: sources[0][key] for key in sources[0] if key != "files"},
+        "source_tokens_dir": str(tokens_dirs[0]),
+        "additional_sources": [
+            {"tokens_dir": str(d), **{key: s[key] for key in s if key != "files"}}
+            for d, s in zip(tokens_dirs[1:], sources[1:], strict=True)
+        ],
+        "validation_from": str(validation_from) if validation_from else None,
         "seed": seed,
         "context_length": context_length,
         "windows_per_shard": windows_per_shard,
@@ -201,7 +233,12 @@ def pack(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--tokens-dir", type=Path, required=True)
+    parser.add_argument("--tokens-dir", type=Path, required=True, nargs="+")
+    parser.add_argument(
+        "--validation-from",
+        type=Path,
+        help="packed dataset, built from the first tokens directory, whose validation set to keep",
+    )
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--validation-tokens", type=int, default=10_000_000)
@@ -216,6 +253,7 @@ def main() -> None:
         args.validation_tokens,
         args.validation_subset_tokens,
         args.windows_per_shard,
+        validation_from=args.validation_from,
     )
     summary = {key: value for key, value in manifest.items() if key != "splits"}
     for split, details in manifest["splits"].items():

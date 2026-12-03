@@ -109,3 +109,46 @@ def test_refuses_to_overwrite(corpus, tmp_path):
     run(corpus, tmp_path / "packed")
     with pytest.raises(SystemExit, match="already holds"):
         run(corpus, tmp_path / "packed")
+
+
+def test_enlarging_keeps_the_validation_set(corpus, tmp_path):
+    tokens_dir, documents = corpus
+    first = run(corpus, tmp_path / "first")
+    # New documents 2000..2099, plus copies of 30 old documents (some of them validation).
+    extra = [([2000 + n] * (n % 30 + 1), 7000 + n) for n in range(100)]
+    extra += [d for d in documents if d[1] < 5300][:30]
+    extra_dir = tmp_path / "extra"
+    extra_dir.mkdir()
+    write_tokenized(extra_dir, [extra[:60], extra[60:]])
+    second = pack(
+        [tokens_dir, extra_dir],
+        tmp_path / "second",
+        seed=0,
+        validation_tokens=400,
+        validation_subset_tokens=80,
+        windows_per_shard=50,
+        context_length=T,
+        validation_from=tmp_path / "first",
+    )
+    # The validation stream is the same, byte for byte.
+    assert [s["blake2b"] for s in second["splits"]["val"]["shards"]] == [
+        s["blake2b"] for s in first["splits"]["val"]["shards"]
+    ]
+    assert second["splits"]["train"]["documents"] == first["splits"]["train"]["documents"] + 100
+    assert second["duplicates_removed"] == first["duplicates_removed"] + 30
+    train = read_stream(tmp_path / "second", "train", second)
+    val = read_stream(tmp_path / "second", "val", second)
+    assert not set(np.unique(train)) & (set(np.unique(val)) - {0})
+    # Old and new documents are mixed, not appended.
+    new_positions = np.flatnonzero(train >= 2000)
+    assert new_positions.min() < len(train) // 4 and new_positions.max() > 3 * len(train) // 4
+
+
+def test_validation_from_must_match_the_first_source(corpus, tmp_path):
+    tokens_dir, _ = corpus
+    run(corpus, tmp_path / "first")
+    other = tmp_path / "other"
+    other.mkdir()
+    write_tokenized(other, [[([3000] * 5, 8000)]])
+    with pytest.raises(SystemExit, match="was not packed from"):
+        pack([other, tokens_dir], tmp_path / "second", 0, 400, 80, 50, T, tmp_path / "first")

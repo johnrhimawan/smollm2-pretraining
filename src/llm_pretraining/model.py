@@ -50,6 +50,11 @@ class ModelConfig:
 # name -> architecture dimensions. Head dimension is 64 throughout.
 # "360m" is the published shape of SmolLM2-360M (HuggingFaceTB/SmolLM2-360M, config.json):
 # 15 query heads share 5 key/value heads (grouped-query attention).
+# The published models these shapes come from, used by the tests and as evaluation references.
+PUBLISHED = {
+    "360m": ("HuggingFaceTB/SmolLM2-360M", "f8027fd0eaeea54caa13c31d31b9fdc459c38b49"),
+    "1.7b": ("HuggingFaceTB/SmolLM2-1.7B", "effd688a12921b4cc83e3312b6feb579f70f9c71"),
+}
 MODEL_SIZES = {
     "tiny": {
         "hidden_size": 256,
@@ -65,12 +70,15 @@ MODEL_SIZES = {
         "num_attention_heads": 15,
         "num_key_value_heads": 5,
     },
-    "1b": {
-        "hidden_size": 1536,
-        "intermediate_size": 4096,
-        "num_hidden_layers": 32,
-        "num_attention_heads": 24,
-        "num_key_value_heads": 24,
+    # The published shape of SmolLM2-1.7B: no grouped-query attention, and a
+    # different rotary base from the 360M model.
+    "1.7b": {
+        "hidden_size": 2048,
+        "intermediate_size": 8192,
+        "num_hidden_layers": 24,
+        "num_attention_heads": 32,
+        "num_key_value_heads": 32,
+        "rope_theta": 130000.0,
     },
 }
 

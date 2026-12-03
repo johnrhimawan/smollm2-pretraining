@@ -5,15 +5,14 @@ from transformers import AutoConfig, AutoModelForCausalLM
 from llm_pretraining.hf import from_hf_model, to_hf_config, to_hf_model
 from llm_pretraining.model import (
     CONTEXT_LENGTH,
-    TOKENIZER_NAME,
-    TOKENIZER_REVISION,
+    PUBLISHED,
     Llama,
     ModelConfig,
     build_config,
     build_model,
 )
 
-EXPECTED_PARAMETERS = {"tiny": 15_796_480, "360m": 361_821_120, "1b": 981_566_976}
+EXPECTED_PARAMETERS = {"tiny": 15_796_480, "360m": 361_821_120, "1.7b": 1_711_376_384}
 
 # A small model with grouped key/value heads (4 query heads share 2), like the 360m shape.
 SMALL_GROUPED = ModelConfig(
@@ -51,10 +50,12 @@ def test_initialisation_scales():
     assert {"o_proj", "down_proj", "q_proj", "gate_proj", "embed_tokens"} <= seen
 
 
-def test_360m_matches_published_smollm2_config():
-    """Our 360m configuration equals SmolLM2-360M's, apart from the context length."""
-    published = AutoConfig.from_pretrained(TOKENIZER_NAME, revision=TOKENIZER_REVISION).to_dict()
-    ours = to_hf_config(build_config("360m")).to_dict()
+@pytest.mark.parametrize("size", sorted(PUBLISHED))
+def test_matches_published_smollm2_config(size):
+    """Our configuration equals the published SmolLM2 one, apart from the context length."""
+    name, revision = PUBLISHED[size]
+    published = AutoConfig.from_pretrained(name, revision=revision).to_dict()
+    ours = to_hf_config(build_config(size)).to_dict()
     assert ours["max_position_embeddings"] == CONTEXT_LENGTH
     # Not architecture: context length, library metadata, and generation/chat defaults.
     ignored = {
@@ -87,12 +88,15 @@ def test_same_logits_as_hugging_face_with_random_weights():
         torch.testing.assert_close(ours(tokens), reference(tokens).logits, atol=1e-5, rtol=1e-5)
 
 
-def test_same_logits_as_published_smollm2():
-    """Our code, loaded with SmolLM2-360M's weights, reproduces the published model."""
+@pytest.mark.parametrize("size", sorted(PUBLISHED))
+def test_same_logits_as_published_smollm2(size):
+    """Our code, loaded with the published SmolLM2 weights, reproduces the published model."""
+    name, revision = PUBLISHED[size]
     reference = AutoModelForCausalLM.from_pretrained(
-        TOKENIZER_NAME, revision=TOKENIZER_REVISION, dtype=torch.float32
+        name, revision=revision, dtype=torch.float32
     ).eval()
     ours = from_hf_model(reference).eval()
+    assert sum(p.numel() for p in ours.parameters()) == EXPECTED_PARAMETERS[size]
     torch.manual_seed(0)
     tokens = torch.randint(0, reference.config.vocab_size, (2, 256))
     with torch.no_grad():

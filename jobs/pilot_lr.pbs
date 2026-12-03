@@ -5,23 +5,29 @@
 #PBS -j oe
 #PBS -l select=1:ngpus=2
 #PBS -l walltime=04:00:00
-# Learning-rate pilot: the first 1,000 updates of the 360M run's schedule
-# (500 of warmup, 500 near the peak) at three peak learning rates, one after
-# another. Each is 524M tokens. Restartable: a run that already reached its
-# 1,000 updates is skipped. Submit from the repo root:
+# Learning-rate pilot: the first 1,000 updates of a run's schedule (500 of
+# warmup, 500 near the peak) at several peak learning rates, one after another.
+# Each is 524M tokens. Restartable: a run that already reached its 1,000
+# updates is skipped. The defaults are the 360M pilot; another model is
+# selected with qsub -v, for example
+#   qsub -v "CONFIG=configs/1.7b.yaml,PREFIX=pilot-1.7b,LRS=3e-4 6e-4" -l walltime=06:00:00 ...
+# Submit from the repo root:
 #   qsub -o /scratch/$USER/llm-pretraining/logs/ jobs/pilot_lr.pbs
 set -uo pipefail
 cd "$PBS_O_WORKDIR"
 source env.sh
 source "$UV_PROJECT_ENVIRONMENT/bin/activate"
 hostname
-for lr in 3e-4 6e-4 1.2e-3; do
-    run="pilot-lr$lr"
+config="${CONFIG:-configs/360m.yaml}"
+prefix="${PREFIX:-pilot}"
+for lr in ${LRS:-3e-4 6e-4 1.2e-3}; do
+    run="$prefix-lr$lr"
     status="$LLMPT_ROOT/runs/$run/status.json"
     if grep -q '"step": 1000' "$status" 2>/dev/null; then echo "=== $run already done"; continue; fi
     echo "=== $run"
-    torchrun --nproc_per_node=2 -m llm_pretraining.train configs/360m.yaml \
-        run_name="$run" peak_lr="$lr" session_steps=1000 eval_every=100 keep_checkpoints=1
+    torchrun --nproc_per_node=2 -m llm_pretraining.train "$config" \
+        run_name="$run" peak_lr="$lr" session_steps=1000 eval_every=100 \
+        checkpoint_every=1000 keep_checkpoints=1
     cat "$status"; echo
 done
 echo PILOT DONE
