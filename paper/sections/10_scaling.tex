@@ -1,0 +1,219 @@
+\section{Scaling to 1.7 billion parameters}
+\label{sec:scaling}
+
+The second model reuses the pipeline at about five times the size. This
+section records what had to change: the shape, the amount of data, the
+micro-batch, and one fault in the job chaining that the smaller run had never
+reached. The run itself was in progress when this section was written, and its
+results will be added when it ends.
+
+\subsection{Shape}
+
+The model takes the shape of \smalltok{}-1.7B~\citep{allal2025smollm2}, given
+in \cref{tab:scaling-shape} next to the 360M model. It is wider and shallower:
+the hidden size roughly doubles while the number of blocks falls from 32 to
+24. It also drops grouped-query attention, so every attention head has its own
+keys and values. The tokenizer file published with \smalltok{}-1.7B is
+identical to the 360M one, so the tokenized corpus is reused unchanged. As for
+the 360M model, a test loads the published weights into our implementation
+and compares its logits with the reference implementation's.
+
+\begin{table}[ht]
+  \centering
+  \caption{Shapes of the two models. Both use a context of \num{2048} tokens
+    and a vocabulary of \num{49152}.}
+  \label{tab:scaling-shape}
+  \begin{tabular}{lrr}
+    \toprule
+    & 360M & 1.7B \\
+    \midrule
+    Hidden size & 960 & \num{2048} \\
+    Blocks & 32 & 24 \\
+    Attention heads & 15 & 32 \\
+    Key/value heads & 5 & 32 \\
+    MLP hidden size & \num{2560} & \num{8192} \\
+    RoPE base & \num{100000} & \num{130000} \\
+    Parameters & \num{361821120} & \num{1711376384} \\
+    Parameters outside the embedding & \num{314635200} & \num{1610612736} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{A larger corpus}
+\label{sec:scaling-data}
+
+At 20 tokens per parameter the model calls for about 34 billion training
+tokens, and the corpus of \cref{sec:data-packing} holds 9.69 billion. We added
+files from \fwedu{}'s 100-billion-token sample, at the same dataset revision,
+in two batches: 16 of its 140 files, then 28 more, each batch spaced evenly
+through the file list. \Cref{tab:scaling-data} gives the sizes.
+
+\begin{table}[ht]
+  \centering
+  \caption{Sources of the enlarged corpus, before duplicate removal.}
+  \label{tab:scaling-data}
+  \begin{tabular}{lrr}
+    \toprule
+    Source & Documents & Tokens (billions) \\
+    \midrule
+    10-billion-token sample, all 14 files & \num{9672101} & 10.10 \\
+    100-billion-token sample, 16 files & \num{11211508} & 11.72 \\
+    100-billion-token sample, 28 files & \num{19480497} & 20.36 \\
+    \midrule
+    Total & \num{40364106} & 42.18 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Duplicates.}
+The two samples overlap. Removing documents with identical text discarded
+\num{8276578} of the \num{40364106} documents, 20.5\%, where the small sample
+alone had lost 4.2\%. We had expected the overlap to be negligible and sized
+the first batch accordingly: its 16 files were meant to bring the corpus to
+about 21 billion tokens and brought it to 19.0 billion. The first batch
+yielded 0.58 billion training tokens per file and the second 0.52 billion,
+since later files also repeat earlier ones. The check compares exact text, as
+before, so near-duplicates remain.
+
+\paragraph{The same validation set.}
+The packing step gained an option to take the validation documents from an
+earlier packed dataset. Those documents are held out, every other document
+that survives duplicate removal goes to training, and the training order is
+shuffled afresh. The validation file of the enlarged corpus is identical byte
+for byte to the one used for the 360M model, so the two models' validation
+losses are measured on the same \num{4884} windows. Because duplicate removal
+runs over all sources together, no new training document repeats a validation
+document exactly.
+
+The enlarged training stream holds \num{32077914} documents and 33.74 billion
+tokens in \num{16476932} windows. One pass is \num{64363} updates, 19.7
+tokens per parameter.
+
+\paragraph{Disk space.}
+The scratch quota of 1\,TB was mostly taken by other work, and the raw files,
+their tokens, the packed windows and the checkpoints did not fit together. We
+deleted each batch of raw files once it was tokenized, and kept the tokenized
+documents. The dataset revision and both file lists are in the repository, so
+the raw files can be fetched again.
+
+\subsection{Throughput and memory}
+
+\Cref{tab:scaling-bench} repeats the measurements of \cref{sec:benchmarks}
+for the larger model, compiled in every case.
+
+\begin{table}[ht]
+  \centering
+  \caption{Training throughput and peak allocated memory per GPU for the 1.7B
+    model on H200 GPUs (140\,GiB), compiled. The one-GPU rows use one
+    micro-batch per update. The two-GPU rows use the run's layout of 256
+    windows per update.}
+  \label{tab:scaling-bench}
+  \begin{tabular}{llrr}
+    \toprule
+    GPUs & Micro-batch & Tokens per second & Memory (GiB) \\
+    \midrule
+    1 & 8 & \num{43600} & 64.5 \\
+    1 & 16 & \num{45300} & 106.7 \\
+    1 & 32 & \multicolumn{2}{r}{out of memory} \\
+    2 & 8 & \num{83700} & 86.2 \\
+    2 & 16 & \multicolumn{2}{r}{out of memory} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Speed.}
+The model has 5.1 times the 360M model's parameters outside the embedding,
+and we had predicted a slowdown of that size. The measured slowdown on two
+GPUs is 3.4, from \num{283000} to \num{83700} tokens per second. Its wider
+matrices make better use of the GPU. Two GPUs gave 1.92 times the throughput
+of one.
+
+\paragraph{Memory.}
+A micro-batch of 16 fits on one GPU when an update is a single micro-batch,
+and fails in the two-GPU layout, where each process accumulates gradients
+over several micro-batches. At a micro-batch of 8 the two-GPU layout used
+86.2\,GiB against 64.5\,GiB for the single micro-batch, a difference of
+22\,GiB. For the 360M model the same difference was 5\,GiB. The stored
+gradients of 1.7 billion parameters account for about 6\,GiB of it, and we
+have not traced the rest. The run uses a micro-batch of 8, sixteen
+micro-batches per GPU per update, which costs 4\% in speed on one GPU.
+
+\subsection{Job chaining, tested end to end}
+
+A run of \num{64363} updates takes about 113 hours and so needs two 72-hour
+jobs. \Cref{sec:results} listed the chaining as verified only in parts,
+because the 360M run finished inside one job. We tested it with a 40-update
+run set to stop after 20. The first job saved its checkpoint, decided
+correctly to continue, and failed to submit its successor: the scheduler's
+commands are not on the search path of a compute node. The job script now
+calls \texttt{qsub} by its installed location when the name is not found. In
+the repeated test the first job stopped at update 20 and submitted a second,
+which resumed there and finished at update 40.
+
+\subsection{Learning-rate pilot}
+
+We repeated the pilot of \cref{sec:results-pilot} with two peak rates, 1,000
+updates each, on the 19-billion-token corpus that existed at the time.
+\Cref{tab:scaling-pilot} and \cref{fig:scaling-pilot} show the result.
+
+\begin{table}[ht]
+  \centering
+  \caption{Validation loss in the 1.7B pilot, on the 488-window subset.}
+  \label{tab:scaling-pilot}
+  \begin{tabular}{lrrr}
+    \toprule
+    Peak learning rate & Update 300 & Update 600 & Update 900 \\
+    \midrule
+    $3\times10^{-4}$ & 4.809 & 3.963 & 3.580 \\
+    $6\times10^{-4}$ & 4.704 & 3.817 & 3.526 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figures/train_pilot_1.7b.pdf}
+  \caption{The 1.7B learning-rate pilot. The dotted line marks the end of
+    warmup.}
+  \label{fig:scaling-pilot}
+\end{figure}
+
+Neither rate diverged. The higher rate led throughout, by 0.05 at update 900,
+a third of its lead in the 360M pilot. Both runs show a rise in gradient norm
+between updates 770 and 800, and at the higher rate the training loss rose by
+0.12 over the same updates and recovered within 30. The two runs read the
+same windows in the same order, so the common timing points to the data at
+that position as the trigger. We chose $6\times10^{-4}$, the rate the 360M
+run used, knowing that a short pilot favours high rates and that the evidence
+separating the two is thin.
+
+\subsection{The run}
+
+\Cref{tab:scaling-run} lists the settings that differ from the 360M run. The
+optimizer, weight decay, gradient clipping, warmup of 500 updates, cosine
+decay to 10\% of the peak, and 524,288 tokens per update are unchanged.
+
+\begin{table}[ht]
+  \centering
+  \caption{Settings of the 1.7B run that differ from the 360M run.}
+  \label{tab:scaling-run}
+  \begin{tabular}{lrr}
+    \toprule
+    & 360M & 1.7B \\
+    \midrule
+    Updates & \num{14000} & \num{64363} \\
+    Training tokens (billions) & 7.34 & 33.74 \\
+    Tokens per parameter & 20.3 & 19.7 \\
+    Micro-batch per GPU & 32 & 8 \\
+    Checkpoint interval (updates) & 500 & \num{1000} \\
+    Checkpoint size (GB) & 4.3 & about 20 \\
+    Job walltime (hours) & 12 & 72 \\
+    Expected duration (hours) & 7.2 & 113 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Each job stops itself after 70.5 hours, which leaves time to write the last
+checkpoint, and the three newest checkpoints are kept. Over its first 500
+updates the run trained at \num{82600} tokens per second with 86.2\,GiB per
+GPU and reached a validation loss of 4.049.

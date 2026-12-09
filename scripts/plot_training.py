@@ -45,17 +45,21 @@ def series(name: str, key: str) -> tuple[list[int], list[float]]:
     return [p[0] for p in points], [p[1] for p in points]
 
 
-def figure_pilot(path: Path) -> None:
-    runs = [("3e-4", r"$3\times10^{-4}$", BLUE), ("6e-4", r"$6\times10^{-4}$", ORANGE)]
-    runs.append(("1.2e-3", r"$1.2\times10^{-3}$", AQUA))
+def figure_pilot(path: Path, prefix: str, rates: list[str], y_limits: tuple[float, float]) -> None:
+    styles = {
+        "3e-4": (r"$3\times10^{-4}$", BLUE),
+        "6e-4": (r"$6\times10^{-4}$", ORANGE),
+        "1.2e-3": (r"$1.2\times10^{-3}$", AQUA),
+    }
     fig, axes = plt.subplots(1, 2, figsize=(6.5, 3.0))
-    for name, label, color in runs:
-        steps, loss = series(f"pilot-lr{name}", "val_loss")
+    for name in rates:
+        label, color = styles[name]
+        steps, loss = series(f"{prefix}-lr{name}", "val_loss")
         axes[0].plot(steps[1:], loss[1:], color=color, linewidth=1.5, marker="o", markersize=3)
-        steps, norm = series(f"pilot-lr{name}", "grad_norm")
+        steps, norm = series(f"{prefix}-lr{name}", "grad_norm")
         axes[1].plot(steps, norm, color=color, linewidth=1.0, label=label)
     axes[0].set_title("Validation loss")
-    axes[0].set_ylim(3.5, 7.0)
+    axes[0].set_ylim(*y_limits)
     axes[1].set_title("Gradient norm before clipping")
     axes[1].set_yscale("log")
     for ax in axes:
@@ -108,5 +112,7 @@ def figure_run(path: Path) -> None:
 
 
 if __name__ == "__main__":
-    figure_pilot(PAPER / "figures" / "train_pilot.pdf")
-    figure_run(PAPER / "figures" / "train_run.pdf")
+    figures = PAPER / "figures"
+    figure_pilot(figures / "train_pilot.pdf", "pilot", ["3e-4", "6e-4", "1.2e-3"], (3.5, 7.0))
+    figure_pilot(figures / "train_pilot_1.7b.pdf", "pilot-1.7b", ["3e-4", "6e-4"], (3.4, 6.5))
+    figure_run(figures / "train_run.pdf")

@@ -34,8 +34,10 @@ The report follows the pipeline in order: the data and how it is packed, the
 model and its initialization, the training loop, checkpointing that makes an
 interrupted run equal an uninterrupted one, logging, throughput and memory
 measurements, a learning-rate pilot and the final run. Each design choice is
-given with the measurement behind it, and the limitations are listed at the
-end.
+given with the measurement behind it, and the limitations are listed. A
+final section covers the changes needed for a second model of 1.7 billion
+parameters, trained on 33.7 billion tokens, whose run was in progress at the
+time of writing.
 \end{abstract}
 
 \input{sections/01_goals_compute}
@@ -47,6 +49,7 @@ end.
 \input{sections/07_benchmarks}
 \input{sections/08_results}
 \input{sections/09_evaluation}
+\input{sections/10_scaling}
 
 \bibliographystyle{plainnat}
 \bibliography{refs}

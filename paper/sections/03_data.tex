@@ -283,8 +283,8 @@ The windows are stored in shards of \num{48828} windows, just under
 100 million tokens each, and are shuffled again when training reads them, so
 that the consecutive windows of one long document are not seen together.
 \Cref{tab:data-splits} gives the sizes. The training stream holds 9.69 billion
-tokens. The 360M model's planned 7 billion fit in one pass, while the 1B
-model's planned 20 billion would need two passes or more data.
+tokens. The 360M model's planned 7 billion fit in one pass. The 1.7B
+model needs more data, which \cref{sec:scaling-data} adds.
 
 \begin{table}[ht]
   \centering
