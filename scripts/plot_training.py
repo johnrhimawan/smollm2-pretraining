@@ -111,8 +111,33 @@ def figure_run(path: Path) -> None:
     plt.close(fig)
 
 
+def figure_scaling(path: Path) -> None:
+    """Validation loss of both models against training tokens, and the 1.7B training loss."""
+    fig, axes = plt.subplots(1, 2, figsize=(6.5, 2.8))
+    for name, label, color in [("1.7b", "1.7B", BLUE), ("360m", "360M", ORANGE)]:
+        steps, val = series(name, "val_loss")
+        tokens = [s * 524288 / 1e9 for s in steps[1:]]
+        axes[0].plot(tokens, val[1:], color=color, linewidth=1.5, label=label)
+    axes[0].set_xscale("log")
+    axes[0].set_xticks([0.3, 1, 3, 10, 30], ["0.3", "1", "3", "10", "30"])
+    axes[0].set_ylim(2.3, 4.2)
+    axes[0].set_title("Validation loss, 1M tokens (nats per token)")
+    axes[0].legend(frameon=False, labelcolor=INK)
+    steps, train = series("1.7b", "train_loss")
+    axes[1].plot([s * 524288 / 1e9 for s in steps], train, color=BLUE, linewidth=0.4, alpha=0.6)
+    axes[1].axvline(40007 * 524288 / 1e9, color=MUTED, linewidth=0.6, linestyle=":")
+    axes[1].set_ylim(2.2, 3.4)
+    axes[1].set_title("1.7B training loss, one update")
+    for ax in axes:
+        ax.set_xlabel("Training tokens (billions)")
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     figures = PAPER / "figures"
     figure_pilot(figures / "train_pilot.pdf", "pilot", ["3e-4", "6e-4", "1.2e-3"], (3.5, 7.0))
     figure_pilot(figures / "train_pilot_1.7b.pdf", "pilot-1.7b", ["3e-4", "6e-4"], (3.4, 6.5))
     figure_run(figures / "train_run.pdf")
+    figure_scaling(figures / "train_scaling.pdf")

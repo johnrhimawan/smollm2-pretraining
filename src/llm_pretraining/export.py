@@ -16,7 +16,7 @@ import torch
 from transformers import AutoTokenizer
 
 from llm_pretraining.hf import to_hf_model
-from llm_pretraining.model import TOKENIZER_NAME, TOKENIZER_REVISION, build_model
+from llm_pretraining.model import PUBLISHED, TOKENIZER_NAME, TOKENIZER_REVISION, build_model
 from llm_pretraining.train import latest_checkpoint
 
 CARD = """---
@@ -31,8 +31,8 @@ language:
 # {name}
 
 A {parameters:,}-parameter Llama-style language model with the shape of
-SmolLM2-360M, trained from random initialisation on {tokens:.2f}B tokens of
-FineWeb-Edu (`sample/10BT`) as a learning project. It is a base model: it
+{shape}, trained from random initialisation on {tokens:.2f}B tokens of
+FineWeb-Edu ({subsets}) as a learning project. It is a base model: it
 continues text and has had no instruction or chat training.
 
 - Validation loss after {step:,} updates: {val_loss:.3f} nats per token
@@ -81,10 +81,14 @@ def export(run_dir: Path, output_dir: Path, repo: str) -> None:
     records = [json.loads(line) for line in (run_dir / "log.jsonl").read_text().splitlines()]
     final = next(r for r in reversed(records) if "val_loss_full" in r)
     tokens_per_update = config["windows_per_update"] * 2048
+    data = json.loads((Path(config["data_dir"]) / "manifest.json").read_text())
+    sources = [data["source"], *data.get("additional_sources", [])]
     (output_dir / "README.md").write_text(
         CARD.format(
             name=repo.split("/")[-1],
             repo=repo,
+            shape=PUBLISHED[config["model"]][0].split("/")[-1],
+            subsets="; ".join(f"`{source['subset']}`" for source in sources),
             parameters=sum(p.numel() for p in model.parameters()),
             tokens=state["step"] * tokens_per_update / 1e9,
             step=state["step"],

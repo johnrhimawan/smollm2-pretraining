@@ -4,8 +4,7 @@
 The second model reuses the pipeline at about five times the size. This
 section records what had to change: the shape, the amount of data, the
 micro-batch, and one fault in the job chaining that the smaller run had never
-reached. The run itself was in progress when this section was written, and its
-results will be added when it ends.
+reached. It ends with the run's result.
 
 \subsection{Shape}
 
@@ -214,6 +213,130 @@ decay to 10\% of the peak, and 524,288 tokens per update are unchanged.
 \end{table}
 
 Each job stops itself after 70.5 hours, which leaves time to write the last
-checkpoint, and the three newest checkpoints are kept. Over its first 500
-updates the run trained at \num{82600} tokens per second with 86.2\,GiB per
-GPU and reached a validation loss of 4.049.
+checkpoint, and the three newest checkpoints are kept.
+
+\subsection{Result}
+\label{sec:scaling-result}
+
+The run took 112.9 hours of job time on two GPUs, 226 GPU-hours, in two jobs.
+The first stopped itself at update \num{40007} after 70.5 hours and submitted
+the second, which started within minutes, resumed from that checkpoint and
+finished the remaining \num{24356} updates in 42.4 hours. Throughput held
+between \num{83000} and \num{84400} tokens per second, with both GPUs at
+99.9\% utilization and 86.2\,GiB in use.
+
+\begin{table}[ht]
+  \centering
+  \caption{Final losses of the two models in nats per token. Both validation
+    figures are measured on the same tokens for both models.}
+  \label{tab:scaling-result}
+  \begin{tabular}{lrr}
+    \toprule
+    & 360M & 1.7B \\
+    \midrule
+    Validation, all \num{4884} windows & 2.787 & 2.394 \\
+    Validation, 488-window subset & 2.828 & 2.431 \\
+    Perplexity, all windows & 16.2 & 11.0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figures/train_scaling.pdf}
+  \caption{Left: validation loss of both models against training tokens, on
+    a logarithmic axis. Right: training loss of the 1.7B run. The dotted line
+    marks the change of job.}
+  \label{fig:scaling-run}
+\end{figure}
+
+\Cref{tab:scaling-result} and \cref{fig:scaling-run} give the outcome. The
+larger model was ahead at every equal count of training tokens. It passed the 360M model's
+final subset loss of 2.828 at update \num{7000}, after 3.7 billion tokens,
+and at the 360M run's full budget of 7.34 billion tokens it stood at 2.704.
+That second comparison favours the smaller model, whose learning rate had by
+then decayed to its floor while the larger model's was still near its peak.
+
+Training was stable throughout. After the first \num{1000} updates the
+gradient norm before clipping never exceeded 0.27, so clipping at 1.0 was
+inactive, and the training loss shows no jump at the change of job. Over the
+last \num{1000} updates the training loss averaged 2.376 against a subset
+validation loss of 2.431. Every training window was seen once, so the
+difference reflects the two sets of documents and the noise of a 488-window
+subset more than memorization. The validation loss was still falling slowly
+when the schedule ended, by 0.007 over the last \num{4000} updates.
+
+The same limits apply as for the 360M run: one seed, a learning rate chosen
+from a short pilot, and validation text from the training distribution.
+
+\subsection{Evaluation}
+\label{sec:scaling-evaluation}
+
+We ran the evaluation of \cref{sec:evaluation} unchanged on the 1.7B model
+and on the published \smalltok{}-1.7B, in one job of 1.2 hours on one GPU.
+\Cref{tab:scaling-evaluation} sets the two beside the 360M pair.
+
+\begin{table}[ht]
+  \centering
+  \caption{Both of our models and the published models of the same shapes
+    under the same evaluation code. Accuracies in percent. The standard error
+    is the sampling error of our 1.7B model's score.}
+  \label{tab:scaling-evaluation}
+  \small
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    & & \multicolumn{2}{c}{Ours} & \multicolumn{2}{c}{\smalltok{}} & \\
+    \cmidrule(lr){3-4}\cmidrule(lr){5-6}
+    & Chance & 360M & 1.7B & 360M & 1.7B & Std.\ err. \\
+    \midrule
+    Training tokens (billions) & & 7.3 & 33.7 & & & \\
+    \midrule
+    WikiText-103 bits per byte $\downarrow$ & & 1.008 & 0.835 & 0.814 & 0.695 & \\
+    WikiText-103 perplexity $\downarrow$ & & 19.7 & 11.8 & 11.1 & 7.8 & \\
+    BLiMP & 50 & 81.3 & 82.3 & 81.4 & 80.5 & \\
+    \midrule
+    HellaSwag & 25 & 36.8 & 54.4 & 56.3 & 71.3 & 0.5 \\
+    ARC easy & 25 & 51.0 & 63.9 & 68.2 & 73.4 & 1.0 \\
+    ARC challenge & 25 & 27.6 & 37.5 & 38.5 & 47.1 & 1.4 \\
+    PIQA & 50 & 64.9 & 72.9 & 71.6 & 77.6 & 1.0 \\
+    Winogrande & 50 & 51.6 & 55.8 & 59.4 & 65.9 & 1.4 \\
+    OpenBookQA & 25 & 32.8 & 37.6 & 38.0 & 43.8 & 2.2 \\
+    MMLU, continuation & 25 & 27.6 & 32.4 & 34.0 & 39.5 & 0.4 \\
+    CommonsenseQA & 20 & 19.4 & 20.2 & 20.3 & 42.3 & 1.2 \\
+    \midrule
+    TriviaQA, exact match & 0 & 1.3 & 9.4 & 18.4 & 38.8 & 0.2 \\
+    GSM8K, 5-shot & 0 & 1.7 & 1.8 & 3.8 & 30.3 & 0.4 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{The evaluation code agrees with published numbers at this size.}
+For \smalltok{}-1.7B its authors report HellaSwag 68.7, an ARC average of
+60.5, PIQA 77.6, CommonsenseQA 43.6, TriviaQA 36.7, OpenBookQA 42.2 and
+GSM8K 31.0. We obtain 71.3, 60.3, 77.6, 42.3, 38.8, 43.8 and 30.3.
+Winogrande again differs more, 65.9 against 59.4.
+
+\paragraph{The larger model gained on every knowledge task.}
+Against our 360M model it is ahead by 17.6 points on HellaSwag, 12.9 on ARC
+easy, 9.9 on ARC challenge and 8.0 on PIQA, and it answers 9.4\% of trivia
+questions where the smaller model answered 1.3\%. Its WikiText perplexity
+fell from 19.7 to 11.8. BLiMP moved by one point, as expected of a score
+that both models had nearly saturated.
+
+\paragraph{It is level with a published model a fifth of its size.}
+Our 1.7B model is within two points of \smalltok{}-360M on HellaSwag, ARC
+challenge, PIQA, OpenBookQA and MMLU, and behind it on ARC easy, Winogrande
+and TriviaQA. The gap to \smalltok{}-1.7B, the model whose shape it shares,
+is 5 to 17 points on the multiple-choice tasks and 29 points on TriviaQA.
+The published models were trained on far more text than ours, drawn from
+several sources. Parameters and training tokens both buy benchmark accuracy,
+and in this comparison a factor of 4.7 in parameters did not make up for the
+difference in data.
+
+\paragraph{Arithmetic and answer letters were not learned.}
+Our 1.7B model solves 1.8\% of GSM8K problems, no better than the 360M
+model, where \smalltok{}-1.7B solves 30\%. CommonsenseQA, which the harness
+poses with answer letters and which \cref{sec:evaluation} dropped because
+every model was at chance, separates the models at this size:
+\smalltok{}-1.7B reaches 42\% and ours stays at chance. Both skills depend
+on kinds of text that an educational web corpus holds little of.

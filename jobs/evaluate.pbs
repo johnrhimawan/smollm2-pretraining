@@ -5,7 +5,8 @@
 #PBS -j oe
 #PBS -l select=1:ngpus=1
 #PBS -l walltime=08:00:00
-# Evaluate our 360M model and two reference models with the same code:
+# Evaluate models with the same code (by default our 360M model and two
+# reference models; others with qsub -v "MODELS=name=path name=path"):
 # our own perplexity and BLiMP scorer, then lm-evaluation-harness for the
 # benchmark tasks. A model whose result file exists is skipped, so the job can
 # be resubmitted. Submit from the repo root:
@@ -19,7 +20,8 @@ nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 
 out="$LLMPT_ROOT/eval"
 tasks=hellaswag,arc_easy,arc_challenge,piqa,winogrande,openbookqa,commonsense_qa,mmlu_continuation,triviaqa,gsm8k
-for entry in "ours=$LLMPT_ROOT/export/360m" "smollm2-360m=HuggingFaceTB/SmolLM2-360M" "gpt2-medium=openai-community/gpt2-medium"; do
+default="ours=$LLMPT_ROOT/export/360m smollm2-360m=HuggingFaceTB/SmolLM2-360M gpt2-medium=openai-community/gpt2-medium"
+for entry in ${MODELS:-$default}; do
     name=${entry%%=*}; model=${entry#*=}
     echo "=== $name: perplexity and BLiMP, our code"
     [ -f "$out/$name/ours.json" ] || python -m llm_pretraining.evaluate "$model" "$out/$name/ours.json"
@@ -32,6 +34,6 @@ for entry in "ours=$LLMPT_ROOT/export/360m" "smollm2-360m=HuggingFaceTB/SmolLM2-
 done
 # A cross-check of our BLiMP code against the harness's own BLiMP, on our model.
 echo "=== ours: BLiMP through the harness"
-[ -d "$out/ours/harness_blimp" ] || lm_eval --model hf --model_args "pretrained=$LLMPT_ROOT/export/360m" \
+[ -n "${MODELS:-}" ] || [ -d "$out/ours/harness_blimp" ] || lm_eval --model hf --model_args "pretrained=$LLMPT_ROOT/export/360m" \
     --tasks blimp --batch_size auto --output_path "$out/ours/harness_blimp"
 echo EVAL DONE

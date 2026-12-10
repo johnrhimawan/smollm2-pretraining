@@ -1,0 +1,114 @@
+\section{Lessons}
+\label{sec:lessons}
+
+This section collects what the two runs taught us about building a
+pre-training pipeline. Each lesson points to the measurement it came from.
+
+\subsection{Data}
+
+\paragraph{Measure duplication before sizing a download.}
+We sized the first corpus extension assuming that the two published samples
+of \fwedu{} barely overlap. They share a fifth of their documents
+(\cref{sec:scaling-data}), and the extension gave 19.0 billion tokens where
+we had planned for about 21. A second download was needed to reach 33.7
+billion.
+
+\paragraph{Keep one validation set for every model.}
+Both models are scored on the same \num{4884} windows, byte for byte. That
+is why the losses of \cref{tab:scaling-result} can be compared without a
+caveat about the data.
+
+\paragraph{Plan storage along with compute.}
+Raw files, tokenized documents, packed windows and 20\,GB checkpoints did
+not fit in the disk quota together. The dataset revision and the file lists
+are pinned in the repository, so the raw files could be deleted after
+tokenizing and can be fetched again.
+
+\subsection{Speed and memory}
+
+\paragraph{Measure throughput on the real model.}
+From parameter counts we predicted that the 1.7B model would train 5.1 times
+slower than the 360M model. The benchmark gave 3.4 (\cref{sec:scaling}),
+which moved the estimate for the run from about 170 hours to 113.
+
+\paragraph{Compilation was the largest single gain.}
+\texttt{torch.compile} raised the 360M model's throughput by a factor of 1.7
+and lowered memory enough to double the micro-batch
+(\cref{sec:benchmarks}).
+
+\paragraph{Memory has to be measured in the layout that will run.}
+A micro-batch of 16 fitted the 1.7B model on one GPU and ran out of memory
+on two, because accumulating gradients over several micro-batches cost
+22\,GiB more at this size. We have explained about 6\,GiB of that. A
+one-GPU benchmark alone would have sent a 72-hour job into a crash.
+
+\subsection{Learning rate}
+
+\paragraph{A pilot has to pass the warmup.}
+Warmup lasts 500 updates, so a pilot shorter than that never trains at the
+rate it is meant to test. Ours ran \num{1000} updates.
+
+\paragraph{Read the curves as well as the last number.}
+In the 360M pilot the highest rate had the lowest validation loss at update
+900. It also had two instabilities, one of them after warmup
+(\cref{sec:results-pilot}), and its lead was shrinking. The table of
+validation losses alone would have picked it.
+
+\paragraph{Compare runs before blaming a setting.}
+In the 1.7B pilot the training loss at $6\times10^{-4}$ rose briefly near
+update 780. The run at half that rate showed a rise in gradient norm at the
+same updates. Both read the same windows in the same order, which points to
+the data at that position. In the full run at $6\times10^{-4}$ the gradient
+norm stayed under 0.27 after the first \num{1000} updates.
+
+\subsection{Reliability}
+
+\paragraph{Test the whole path that a long run depends on.}
+Saving, resuming and stopping on a signal had each been verified, and the
+first chained job still failed to submit its successor, because compute
+nodes do not have \texttt{qsub} on their search path
+(\cref{sec:scaling}). A 40-update test found this in minutes. Without it the
+1.7B run would have stopped after its first 70 hours and waited for someone
+to notice.
+
+\paragraph{Exact resumption pays for itself.}
+A run stopped and resumed gives the same losses as an uninterrupted one
+(\cref{sec:checkpointing}). The 1.7B run changed jobs at update
+\num{40007}, and \cref{fig:scaling-run} shows no mark there.
+
+\paragraph{Keep logs with the code.}
+The cluster deletes scratch files after 60 days. The loss logs are in the
+repository, and every figure in this report is redrawn from them.
+
+\subsection{Evaluation}
+
+\paragraph{Validation loss says little about what a model knows.}
+Our 360M model matches \smalltok{}-360M on grammar, 81.3 against 81.4 on
+BLiMP, and trails it by 19.5 points on HellaSwag and 17 on TriviaQA
+(\cref{tab:evaluation}).
+
+\paragraph{Run a published model through the evaluation code first.}
+Our scores for both \smalltok{} models are within about 3 points of their
+authors' on most tasks, which is the reason to trust the scores of our own
+models. The check also showed one task, Winogrande, where our numbers
+differ from the published ones at both sizes, and one, CommonsenseQA, where
+the prompt format left every small model at chance.
+
+\paragraph{Size and data both count, and data was our limit.}
+The 1.7B model passed the 360M model's final loss after 3.7 billion tokens,
+a ninth of its run, and gained on every knowledge task. It is still only
+level with \smalltok{}-360M, a model a fifth of its size trained on far more
+text (\cref{sec:scaling-evaluation}). It learned no arithmetic, which the
+corpus does not teach.
+
+\subsection{Method}
+
+\paragraph{Cheap experiments changed every expensive decision.}
+The benchmarks set the micro-batch and the time estimate, the pilots set the
+learning rate, and the chaining test found the fault that would have stopped
+the run. Together they cost a small fraction of the 226 GPU-hours of the
+1.7B run.
+
+\paragraph{Queue time cannot be planned.}
+Two-GPU jobs started at once on some days and waited 4.4 hours on another
+(\cref{sec:benchmarks}), so short tests were queued alongside other work.

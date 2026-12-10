@@ -566,10 +566,37 @@ The run (`configs/1.7b.yaml`, `jobs/train_1.7b.pbs`): 64,363 updates, one pass
 over the 33.7B-token corpus, 19.7 tokens per parameter, about 113 hours on two
 GPUs in two chained 72-hour jobs. Each job stops itself after 70.5 hours.
 
+### 1.7B result, publishing and evaluation (2026-12-09)
+
+- The run finished in two jobs (748562 and 753147): 70.5 hours to update
+  40,007, self-resubmission, then 42.4 hours to update 64,363. 112.9 hours on
+  two GPUs, 226 GPU-hours. Validation loss 2.394 on the full validation set
+  (perplexity 11.0), 2.431 on the 488-window subset. The 360M model scored
+  2.787 and 2.828 on the same tokens.
+- Publishing: the user chose the private repository
+  `johnrhimawan/llama-1.7b-fineweb-edu`, same licence and path stripping as the
+  360M model. The exported model's logits were not compared with the
+  checkpoint's for this model.
+- Evaluation: the user chose the same suite on our model and the published
+  SmolLM2-1.7B (job 756663, 1.2 hours on one GPU). Result files are in
+  `paper/data/eval/`. Our 1.7B model is about level with SmolLM2-360M on the
+  multiple-choice tasks and 5 to 17 points behind SmolLM2-1.7B.
+- Storage: after the run the user chose to delete the older checkpoints, the
+  packed training shards and the token files (about 212 GB). The final
+  checkpoint of each run, the exports, the validation file, manifests, shuffle
+  orders and per-document metadata remain. Training again on this data needs a
+  fresh download, tokenization and packing.
+
+- Exports (2026-12-10): the user approved deleting the exported model folders
+  on scratch (7.8 GB) after every file was confirmed present on Hugging Face
+  at the same size. The final training checkpoints remain.
+- Report: the user asked for a "Lessons" section, added as
+  `paper/sections/11_lessons.tex`.
+
 ### Still open
 
-1. Hugging Face repository name for the 1.7B model.
-2. Total GPU-hour budget.
+1. Cause of the extra 22 GiB under gradient accumulation at 1.7B.
+2. Total GPU-hour budget and the next experiment.
 
 ## References consulted during planning
 
