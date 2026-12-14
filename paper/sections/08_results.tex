@@ -40,7 +40,8 @@ passes the 500-update warmup and spends 500 updates near the peak.
 \end{figure}
 
 The lowest rate was clearly slower, 0.14 behind the middle rate at update
-900. The highest rate was ahead throughout, but it was unstable. At update
+900. The highest rate was ahead at every evaluation except its spike at
+update 400, but it was unstable. At update
 400, during warmup, its validation loss jumped from 4.86 to 6.69 and
 recovered within about 30 updates. At update 540, at the peak rate, the
 gradient norm reached 18.4 against a typical 0.3 and the training loss rose
@@ -96,9 +97,11 @@ per token, a perplexity of 16.2. The one-million-token subset reads 2.828.
 The difference comes from which documents fall in the subset: the loss of
 single windows has a standard deviation of about 0.4.
 
-The validation loss fell at each of the 28 evaluations. After warmup the
-gradient norm exceeded the clipping threshold in one logged update out of
-\num{1351}. The final training loss, 2.793, is level with the validation
+The validation loss fell at each of the 28 evaluations. At update 500 the
+subset validation loss was 4.355 against 4.368 in the pilot under the same
+settings, a 0.013 difference from GPU floating-point nondeterminism. After
+warmup the gradient norm exceeded the clipping threshold in one logged update
+out of \num{1350}. The final training loss, 2.793, is level with the validation
 loss, as expected when no training window is seen twice. Almost half of the
 improvement after update 500 came in the 500 updates that followed, and
 the loss was still falling by about 0.004 per 500 updates at the end, when

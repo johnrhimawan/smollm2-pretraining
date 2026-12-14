@@ -410,10 +410,13 @@ def main() -> None:
     numbers["LangMin"] = f"{documents['language_score'].min():.2f}"
     numbers["LangMedian"] = f"{documents['language_score'].median():.2f}"
     numbers["LangLowPct"] = pct((documents["language_score"] < 0.8).mean(), 2)
-    non_ascii = 1 - (2 * documents["n_chars"] - documents["n_bytes"]).clip(lower=0) / documents[
-        "n_chars"
-    ].clip(lower=1)  # lower bound on the non-ASCII character share
-    numbers["NonAsciiDocPct"] = pct((non_ascii > 0.1).mean(), 2)
+    # Each k-byte UTF-8 character contributes (k - 1) extra bytes to (n_bytes - n_chars).
+    # Dividing by n_chars gives (b + 2c + 3d) / n_chars >= (b + c + d) / n_chars, an upper
+    # bound on the non-ASCII character share; dividing by n_bytes gives the extra-byte share.
+    non_ascii_upper = (
+        (documents["n_bytes"] - documents["n_chars"]) / documents["n_chars"].clip(lower=1)
+    ).clip(upper=1.0)
+    numbers["NonAsciiDocPct"] = pct((non_ascii_upper > 0.1).mean(), 2)
     numbers["NonAsciiBytePct"] = pct(
         (documents["n_bytes"] - documents["n_chars"]).sum() / documents["n_bytes"].sum(), 2
     )

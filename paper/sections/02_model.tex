@@ -19,7 +19,20 @@ vector at every position, called the residual stream:
   x &\leftarrow x + \mathrm{MLP}(\mathrm{RMSNorm}(x)).
 \end{align*}
 A final normalization and a linear map to vocabulary size give the logits for
-the next token. The components are the following.
+the next token. \Cref{fig:model-architecture} shows the full decoder and the
+structure of a single pre-norm block. The components are the following.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{model_architecture}
+  \caption{The Llama-style decoder implemented in
+    \texttt{src/llm\_pretraining/model.py}. Left: full forward pass from token
+    IDs to next-token logits, with the output projection tied to the token
+    embedding table. Right: one pre-norm transformer block, showing grouped-query
+    causal attention (rotary embeddings on queries and keys only), the SwiGLU
+    MLP, and the depth-scaled output projections (\cref{sec:model-init}).}
+  \label{fig:model-architecture}
+\end{figure}
 
 \begin{description}
   \item[Normalization.] RMSNorm~\citep{zhang2019rmsnorm} divides a vector by
@@ -117,9 +130,9 @@ With flat initialization the first block's output swamps the token embedding
 it is added to: the embedding is 0.8\% of the stream after one block, so the
 model starts with the token's identity almost erased, and gradients grow
 47-fold across one block on the way back. Zero initialization keeps the embedding intact, but
-the tied output matrix then scores each token against its own embedding. The
-correct logit for ``repeat the input token'' starts at 19.2, the model
-predicts repetition with near certainty, and the loss starts at 19. The inner
+after the final RMSNorm divides by $\mathrm{RMS}(e) \approx 0.02$, the tied output matrix
+scores each token against its own normalized embedding: the self-repetition logit starts at
+$D \times 0.02 = 19.2$, the model predicts repetition with near certainty, and the loss starts at 19. The inner
 matrices of every sublayer also receive exactly zero gradient on the first
 update. The depth-scaled scheme sits between the two: the embedding remains a
 third of the stream after the first block, the loss starts near $\ln V$, and

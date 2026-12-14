@@ -43,13 +43,14 @@ update number alone, which matters for restarts (\cref{sec:checkpointing}).
 twice.
 
 \paragraph{Mixed precision.}
-The forward and backward passes run under bfloat16 autocast, which halves
-activation memory and uses the GPU's faster half-precision arithmetic. The
-weights and the optimizer state stay in float32. Two operations are kept in
-float32 inside the forward pass: the mean of squares in RMSNorm, and the
-cross-entropy, because a log-softmax over \num{49152} entries loses accuracy
-at 16 bits. bfloat16 has the exponent range of float32, so no gradient
-scaling is needed.
+The forward and backward passes run under bfloat16 autocast, which lowers
+activation memory and uses the GPU's faster half-precision arithmetic for the
+linear projections, attention and MLP. The weights and the optimizer state stay
+in float32. Under PyTorch autocast the embedding lookup and residual-stream
+additions also remain in float32, and two operations are kept in float32
+explicitly: the mean of squares in RMSNorm, and the cross-entropy, because a
+log-softmax over \num{49152} entries loses accuracy at 16 bits. bfloat16 has
+the exponent range of float32, so no gradient scaling is needed.
 
 \paragraph{Gradient accumulation.}
 One update uses 256 windows, more than a GPU can hold at once. Each GPU

@@ -36,8 +36,8 @@ FineWeb-Edu ({subsets}) as a learning project. It is a base model: it
 continues text and has had no instruction or chat training.
 
 - Validation loss after {step:,} updates: {val_loss:.3f} nats per token
-  (perplexity {perplexity:.1f}) on 10M held-out tokens of the same corpus.
-- Context length 2,048 tokens. Tokenizer: `{tokenizer}` at revision `{revision}`.
+  (perplexity {perplexity:.1f}) on {val_tokens_m:.1f}M held-out tokens of the same corpus.
+- Context length {context_length:,} tokens. Tokenizer: `{tokenizer}` at revision `{revision}`.
 - Optimiser: AdamW, peak learning rate {peak_lr}, {warmup} warmup updates, cosine
   decay, {tokens_per_update:,} tokens per update.
 
@@ -80,8 +80,10 @@ def export(run_dir: Path, output_dir: Path, repo: str) -> None:
     shutil.copy(run_dir / "log.jsonl", output_dir / "training_log.jsonl")
     records = [json.loads(line) for line in (run_dir / "log.jsonl").read_text().splitlines()]
     final = next(r for r in reversed(records) if "val_loss_full" in r)
-    tokens_per_update = config["windows_per_update"] * 2048
     data = json.loads((Path(config["data_dir"]) / "manifest.json").read_text())
+    context_length = data["context_length"]
+    tokens_per_update = config["windows_per_update"] * context_length
+    val_tokens_m = data["splits"]["val"]["stream_tokens"] / 1e6
     sources = [data["source"], *data.get("additional_sources", [])]
     (output_dir / "README.md").write_text(
         CARD.format(
@@ -94,6 +96,8 @@ def export(run_dir: Path, output_dir: Path, repo: str) -> None:
             step=state["step"],
             val_loss=final["val_loss_full"],
             perplexity=torch.tensor(final["val_loss_full"]).exp().item(),
+            val_tokens_m=val_tokens_m,
+            context_length=context_length,
             tokenizer=TOKENIZER_NAME,
             revision=TOKENIZER_REVISION,
             peak_lr=config["peak_lr"],

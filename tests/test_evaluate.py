@@ -40,7 +40,7 @@ class WordTokenizer:
     bos_token_id = None
     eos_token_id = 0
 
-    def __call__(self, sentence):
+    def __call__(self, sentence, add_special_tokens=True):
         return type("Encoding", (), {"input_ids": [len(w) + 1 for w in sentence.split()]})()
 
 

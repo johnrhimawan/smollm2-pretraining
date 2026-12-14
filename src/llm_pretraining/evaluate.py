@@ -54,7 +54,7 @@ def stream_loss(model, ids: torch.Tensor, device) -> tuple[float, int]:
 def wikitext(model, tokenizer, device, limit: int | None) -> dict:
     rows = load_dataset("Salesforce/wikitext", "wikitext-103-raw-v1", split="test")["text"]
     text = "".join(rows[:limit] if limit else rows)
-    ids = tokenizer(text, return_tensors="pt").input_ids[0]
+    ids = tokenizer(text, return_tensors="pt", add_special_tokens=False).input_ids[0]
     ids = torch.cat([torch.tensor([start_token(tokenizer)]), ids])
     total, scored = stream_loss(model, ids, device)
     n_bytes = len(text.encode())
@@ -72,7 +72,7 @@ def wikitext(model, tokenizer, device, limit: int | None) -> dict:
 def sentence_log_probs(model, tokenizer, sentences: list[str], device) -> list[float]:
     """log P(sentence | start token) for each sentence, summed over its tokens."""
     start = start_token(tokenizer)
-    encoded = [[start, *tokenizer(s).input_ids] for s in sentences]
+    encoded = [[start, *tokenizer(s, add_special_tokens=False).input_ids] for s in sentences]
     length = max(len(e) for e in encoded)
     ids = torch.full((len(encoded), length), start)
     for row, e in enumerate(encoded):

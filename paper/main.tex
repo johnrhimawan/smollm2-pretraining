@@ -26,19 +26,20 @@
 \begin{abstract}
 We describe a complete pipeline for pre-training a Llama-style language
 model from random weights on a shared cluster that allows two GPUs per job,
-and report one run of it. The model has 362 million parameters in the shape
-of SmolLM2-360M and is written in plain PyTorch, as is the training loop. It
-was trained on 7.34 billion tokens of FineWeb-Edu in 7.5 hours on two H200
-GPUs and reaches a validation loss of 2.787 nats per token (perplexity 16.2).
-The report follows the pipeline in order: the data and how it is packed, the
-model and its initialization, the training loop, checkpointing that makes an
-interrupted run equal an uninterrupted one, logging, throughput and memory
-measurements, a learning-rate pilot and the final run. Each design choice is
-given with the measurement behind it, and the limitations are listed. A
-later section covers the changes needed for a second model of 1.7 billion
-parameters, which was trained on 33.7 billion tokens in 113 hours and reaches
-a validation loss of 2.394 (perplexity 11.0) on the same validation tokens.
-The last section collects the lessons of both runs.
+and report runs at two sizes. The first model has 362 million parameters in
+the shape of SmolLM2-360M and is written in plain PyTorch, as is the training
+loop. It was trained on 7.34 billion tokens of FineWeb-Edu in 7.5 hours on two
+H200 GPUs and reaches a validation loss of 2.787 nats per token (perplexity
+16.2). The report follows the pipeline in order: the model and its
+initialization, the data and how it is packed, the training loop,
+checkpointing that makes an interrupted run equal an uninterrupted one,
+logging, throughput and memory measurements, a learning-rate pilot, the final
+run and its evaluation. Each design choice is given with the measurement
+behind it, and the limitations are listed. A later section covers the changes
+needed for a second model of 1.7 billion parameters, which was trained on 33.7
+billion tokens in 113 hours and reaches a validation loss of 2.394 (perplexity
+11.0) on the same validation tokens. The last section collects the lessons of
+both runs.
 \end{abstract}
 
 \input{sections/01_goals_compute}

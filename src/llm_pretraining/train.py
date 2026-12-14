@@ -105,7 +105,11 @@ def save_checkpoint(run_dir: Path, step: int, model, optimizer, config: TrainCon
     }
     torch.save(state, temporary)
     temporary.rename(path)
-    for old in sorted(directory.glob("step_*.pt"))[: -config.keep_checkpoints]:
+    checkpoints = sorted(directory.glob("step_*.pt"))
+    old_checkpoints = (
+        checkpoints[: -config.keep_checkpoints] if config.keep_checkpoints > 0 else checkpoints
+    )
+    for old in old_checkpoints:
         old.unlink()
     return path
 
@@ -203,9 +207,9 @@ def train(config: TrainConfig) -> dict:
     rank = int(os.environ.get("RANK", "0"))
     distributed = world_size > 1
     if distributed:
-        dist.init_process_group("nccl")
         device = torch.device("cuda", int(os.environ["LOCAL_RANK"]))
         torch.cuda.set_device(device)
+        dist.init_process_group("nccl")
     else:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     is_main = rank == 0
@@ -313,7 +317,8 @@ def train(config: TrainConfig) -> dict:
     session_start = interval_start = time.time()
     interval_steps = 0
     step = start_step  # number of updates completed so far
-    finished = step >= config.max_steps
+    already_finished = step >= config.max_steps
+    finished = already_finished
     while not finished:
         if is_main and step % config.eval_every == 0:
             last["val_loss"] = run_evaluation(step, val_windows, "val_loss")
@@ -377,7 +382,7 @@ def train(config: TrainConfig) -> dict:
             break
 
     if is_main:
-        if finished:
+        if finished and not already_finished:
             last["val_loss"] = run_evaluation(step, val_windows, "val_loss")
             last["val_loss_full"] = run_evaluation(step, val_reader.n_windows, "val_loss_full")
         if wandb_run is not None:

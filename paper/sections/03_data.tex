@@ -219,9 +219,10 @@ validation split, validation loss partly measures memorization.
 \paragraph{Language.}
 Every document is labelled English. Language-identification scores range from
 \dataLangMin{} to 1 with a median of \dataLangMedian{}, and
-\dataLangLowPct\% of documents score below 0.8. Characters outside ASCII
-account for \dataNonAsciiBytePct\% of the bytes, and \dataNonAsciiDocPct\% of
-documents are more than one-tenth non-ASCII.
+\dataLangLowPct\% of documents score below 0.8. Multi-byte UTF-8 characters
+add \dataNonAsciiBytePct\% extra bytes beyond one byte per character, and an
+upper bound from the byte-to-character ratio puts at most
+\dataNonAsciiDocPct\% of documents above one-tenth non-ASCII characters.
 
 \paragraph{Layout and special strings.}
 The text has been stripped of most layout. Across all \dataDocs{} documents,
@@ -232,8 +233,8 @@ single line breaks, of which there are \dataNewlineTokens{}. An opening
 brace occurs in \dataDocsWithOpenBrace{} documents, although a closing brace
 occurs in \dataDocsWithCloseBrace{}; we do not know which processing step
 removed them. A model trained on this corpus will
-therefore have seen no indented or brace-delimited text, such as source code
-or JSON.
+therefore have seen virtually no tab-indented or brace-delimited text, such as
+source code or JSON.
 
 The tokenizer has \dataSpecialTokens{} special tokens, and it maps their
 written forms to the special IDs wherever they occur in the text. This

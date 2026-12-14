@@ -27,13 +27,13 @@ for entry in ${MODELS:-$default}; do
     [ -f "$out/$name/ours.json" ] || python -m llm_pretraining.evaluate "$model" "$out/$name/ours.json"
     echo "=== $name: benchmark tasks, lm-evaluation-harness"
     if [ ! -d "$out/$name/harness" ]; then
-        lm_eval --model hf --model_args "pretrained=$model" --tasks "$tasks" \
+        lm_eval --model hf --model_args "pretrained=$model,dtype=float32" --tasks "$tasks" \
             --batch_size auto --output_path "$out/$name/harness.tmp" \
             && mv "$out/$name/harness.tmp" "$out/$name/harness"
     fi
 done
 # A cross-check of our BLiMP code against the harness's own BLiMP, on our model.
 echo "=== ours: BLiMP through the harness"
-[ -n "${MODELS:-}" ] || [ -d "$out/ours/harness_blimp" ] || lm_eval --model hf --model_args "pretrained=$LLMPT_ROOT/export/360m" \
+[ -n "${MODELS:-}" ] || [ -d "$out/ours/harness_blimp" ] || lm_eval --model hf --model_args "pretrained=$LLMPT_ROOT/export/360m,dtype=float32" \
     --tasks blimp --batch_size auto --output_path "$out/ours/harness_blimp"
 echo EVAL DONE

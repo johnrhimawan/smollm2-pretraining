@@ -5,7 +5,7 @@
 #PBS -j oe
 #PBS -l select=1:ngpus=2
 #PBS -l walltime=72:00:00
-# The 1.7B run on two GPUs: 64,363 updates, about 113 hours at the benchmarked
+# The 1.7B run on two GPUs: 64,363 updates, about 112 hours at the benchmarked
 # speed, so two jobs. The same script starts the run and continues it: training
 # resumes from the newest checkpoint in the run folder. It stops itself after
 # 70.5 hours, which leaves 1.5 hours of the walltime for the last checkpoint

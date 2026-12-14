@@ -1,6 +1,6 @@
 # The 1.7B run (SmolLM2-1.7B's shape) on two GPUs: 64,363 updates of 524,288
 # tokens = 33.7B tokens, one pass over the enlarged corpus (19.7 tokens per
-# parameter). About 113 hours at the benchmarked 83,700 tokens/s, so two
+# parameter). About 112 hours at the benchmarked 83,700 tokens/s, so two
 # chained 72-hour jobs.
 run_name: 1.7b
 model: 1.7b

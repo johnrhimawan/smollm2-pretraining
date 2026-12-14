@@ -179,8 +179,11 @@ def test_keeps_only_the_newest_checkpoints(packed, tmp_path):
 
 def test_finished_run_does_not_train_again(packed, tmp_path):
     train(config_for(packed, tmp_path, max_steps=4))
+    log = tmp_path / "test" / "log.jsonl"
+    before = log.read_text()
     again = train(config_for(packed, tmp_path, max_steps=4))
     assert again["finished"] and again["step"] == 4 and "train_loss" not in again
+    assert log.read_text() == before
 
 
 def test_resume_refuses_changed_settings(packed, tmp_path):

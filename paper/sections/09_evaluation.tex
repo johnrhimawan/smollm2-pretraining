@@ -38,9 +38,14 @@ For multiple-choice tasks, each answer is appended to the question and the
 most probable one is the model's choice. Where the harness offers it, we
 report accuracy with each answer's probability normalized by its length. We
 use version 0.4.13 of the \texttt{lm-evaluation-harness} library with its
-default prompts. MMLU is run in its continuation form, in which the model
-scores the text of each answer. TriviaQA and GSM8K require generated answers
-that match a reference exactly, GSM8K with five worked examples in the prompt.
+default prompts: zero-shot on every task except GSM8K, which uses five worked
+examples in the prompt. MMLU is run in its continuation form, in which the
+model scores the text of each answer. TriviaQA requires an exact match to a
+reference answer; GSM8K uses the harness's \texttt{flexible-extract} scorer
+(under strict format matching our 360M model scores 0.0\% and our 1.7B model
+0.5\%). Our hand-written scorer loads all models in float32, whereas the
+harness runs with its default \texttt{dtype=auto} (float32 for our exports and
+GPT-2 medium, bfloat16 for the published \smalltok{} checkpoints).
 
 \subsection{Results}
 
@@ -64,13 +69,13 @@ that match a reference exactly, GSM8K with five worked examples in the prompt.
     HellaSwag & 25 & 36.8 & 39.4 & 56.3 & 0.5 \\
     ARC easy & 25 & 51.0 & 43.6 & 68.2 & 1.0 \\
     ARC challenge & 25 & 27.6 & 25.0 & 38.5 & 1.3 \\
-    PIQA & 50 & 64.9 & 66.4 & 71.6 & 1.1 \\
+    PIQA & 50 & 64.9 & 66.4 & 71.5 & 1.1 \\
     Winogrande & 50 & 51.6 & 53.1 & 59.4 & 1.4 \\
     OpenBookQA & 25 & 32.8 & 30.2 & 38.0 & 2.1 \\
-    MMLU, continuation & 25 & 27.6 & 26.9 & 34.0 & 0.4 \\
+    MMLU, continuation & 25 & 27.5 & 26.9 & 34.0 & 0.4 \\
     \midrule
-    TriviaQA, exact match & 0 & 1.3 & 2.1 & 18.4 & \\
-    GSM8K, 5-shot & 0 & 1.7 & 2.1 & 3.8 & \\
+    TriviaQA, exact match & 0 & 1.3 & 2.1 & 18.4 & 0.1 \\
+    GSM8K, 5-shot & 0 & 1.7 & 2.1 & 3.8 & 0.4 \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -81,7 +86,7 @@ because its tokens are not ours.
 \paragraph{The evaluation code agrees with published numbers.}
 For \smalltok{}-360M its authors report HellaSwag 54.5, an ARC average of
 53.0, PIQA 71.7, OpenBookQA 37.4 and MMLU 35.8, measured with a different
-tool. We obtain 56.3, 53.4, 71.6, 38.0 and 34.0. Winogrande differs more,
+tool. We obtain 56.3, 53.4, 71.5, 38.0 and 34.0. Winogrande differs more,
 59.4 against 52.5. On our model, our BLiMP code gives 81.3\% and the
 harness's own BLiMP task gives 81.4\%.
 

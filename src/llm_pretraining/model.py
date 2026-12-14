@@ -143,8 +143,11 @@ class Attention(nn.Module):
         v = self.v_proj(x).view(B, T, self.num_kv_heads, self.head_dim).transpose(1, 2)  # (B,G,T,d)
 
         # Position enters here and nowhere else: queries and keys are rotated, values are not.
-        q = apply_rotary(q, cos, sin)
-        k = apply_rotary(k, cos, sin)
+        # Cast cos/sin to q.dtype (bfloat16 under autocast) rather than x.dtype (float32 from
+        # nn.Embedding), so q and k are not upcast back to float32 before attention.
+        q_cos, q_sin = cos.to(q.dtype), sin.to(q.dtype)
+        q = apply_rotary(q, q_cos, q_sin)
+        k = apply_rotary(k, q_cos, q_sin)
 
         # Each key/value head serves H/G consecutive query heads.
         repeats = self.num_heads // self.num_kv_heads
@@ -203,8 +206,8 @@ class Decoder(nn.Module):
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         T = input_ids.shape[1]
         x = self.embed_tokens(input_ids)  # (B,T,D)
-        cos = self.rope_cos[:T].to(x.dtype)
-        sin = self.rope_sin[:T].to(x.dtype)
+        cos = self.rope_cos[:T]
+        sin = self.rope_sin[:T]
         for layer in self.layers:
             x = layer(x, cos, sin)
         return self.norm(x)

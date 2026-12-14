@@ -29,7 +29,7 @@ tokenizing and can be fetched again.
 \paragraph{Measure throughput on the real model.}
 From parameter counts we predicted that the 1.7B model would train 5.1 times
 slower than the 360M model. The benchmark gave 3.4 (\cref{sec:scaling}),
-which moved the estimate for the run from about 170 hours to 113.
+which moved the estimate for the run from about 170 hours to 112.
 
 \paragraph{Compilation was the largest single gain.}
 \texttt{torch.compile} raised the 360M model's throughput by a factor of 1.7
@@ -82,9 +82,9 @@ repository, and every figure in this report is redrawn from them.
 
 \subsection{Evaluation}
 
-\paragraph{Validation loss says little about what a model knows.}
+\paragraph{Grammar scores say little about what a model knows.}
 Our 360M model matches \smalltok{}-360M on grammar, 81.3 against 81.4 on
-BLiMP, and trails it by 19.5 points on HellaSwag and 17 on TriviaQA
+BLiMP, and trails it by 19.6 points on HellaSwag and 17 on TriviaQA
 (\cref{tab:evaluation}).
 
 \paragraph{Run a published model through the evaluation code first.}
